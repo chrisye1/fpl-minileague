@@ -1,0 +1,323 @@
+/* Dashboard UI. Loads data/latest.json, runs FPLX.build() (analysis.js) and renders tabs + drill-downs. */
+(function () {
+  'use strict';
+  const $app = document.getElementById('app');
+  const SETKEY = 'fplx-settings-v1';
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const f1 = (x) => (x == null || !isFinite(x) ? '–' : x.toFixed(1));
+  const f2 = (x) => (x == null || !isFinite(x) ? '–' : x.toFixed(2));
+  const sgn = (x, d) => (x == null || !isFinite(x) ? '–' : (x > 0 ? '+' : '') + x.toFixed(d == null ? 1 : d));
+  const sum = (a) => a.reduce((s, x) => s + x, 0);
+
+  let data, M;
+  const state = { tab: 'overview', drill: null, mgr: null, sort: {}, fx: 'att', oppPos: 'ALL', oppMaxRivals: 18, oppMaxOwn: 100, oppMaxPrice: 15, q: '', plPos: 'ALL', settings: {} };
+  try { Object.assign(state.settings, JSON.parse(localStorage.getItem(SETKEY) || '{}')); } catch (e) {}
+
+  // ---------- helpers
+  function diffColor(d) { const t = Math.max(0, Math.min(1, (d - 1) / 4)); return `hsl(${Math.round(125 - t * 125)} 52% ${Math.round(36 + (0.5 - Math.abs(t - 0.5)) * 6)}%)`; }
+  const pos = (p) => `<span class="fx-pos ${p.posName}">${p.posName}</span>`;
+  const pl = (p, extra) => `<a class="fx-link" data-act="player" data-id="${p.id}">${esc(p.name)}</a>${extra || ''}`;
+  const tm = (id) => esc(M.teamById[id].short);
+  function flag(p) { return p.flagged ? ` <span class="fx-tag b" title="${esc(p.news)}">${p.status === 'a' ? (p.chance + '%') : p.status === 'd' ? (p.chance + '%') : p.status.toUpperCase()}</span>` : ''; }
+  function saveSettings() { try { localStorage.setItem(SETKEY, JSON.stringify(state.settings)); } catch (e) {} }
+  function rebuild() { M = FPLX.build(data, state.settings); }
+
+  // generic sortable table
+  function table(id, cols, rows, o) {
+    o = o || {};
+    const s = state.sort[id] || o.sort || { k: cols[0].k, d: -1 };
+    const col = cols.find((c) => c.k === s.k) || cols[0];
+    const val = (r) => (col.v ? col.v(r) : r[col.k]);
+    const sorted = rows.slice().sort((a, b) => { const x = val(a), y = val(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * s.d; });
+    const lim = o.limit ? sorted.slice(0, o.limit) : sorted;
+    return `<div class="fx-scroll" style="${o.maxH ? 'max-height:' + o.maxH : ''}"><table class="fx-t"><thead><tr>${cols.map((c) => `<th class="${c.l ? 'l' : ''} ${c.k === s.k ? 'on' : ''}" data-act="sort" data-table="${id}" data-k="${c.k}" data-d="${c.k === s.k ? -s.d : (c.l ? 1 : -1)}" title="${esc(c.tip || '')}">${c.h}${c.k === s.k ? (s.d < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead><tbody>${lim.map((r) => `<tr class="${o.row ? 'click' : ''} ${o.cls ? o.cls(r) : ''}" ${o.row ? `data-act="${o.row.act}" data-id="${o.row.id(r)}"` : ''}>${cols.map((c) => `<td class="${c.l ? 'l' : ''}">${c.r(r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  }
+
+  // ---------- reusable column sets
+  const colsPlayer = () => [
+    { k: 'name', h: 'Player', l: 1, v: (p) => p.name, r: (p) => pl(p, flag(p)) },
+    { k: 'pos', h: 'Pos', l: 1, v: (p) => p.pos, r: pos },
+    { k: 'team', h: 'Club', l: 1, v: (p) => p.teamShort, r: (p) => esc(p.teamShort) },
+    { k: 'price', h: '£m', r: (p) => f1(p.price) },
+    { k: 'score', h: 'Score', tip: 'Opportunity score (higher = better pick right now): underlying numbers, fixtures, value, regression, minutes security, minus availability worries', v: (p) => p.score, r: (p) => (p.score == null ? '–' : `<b>${sgn(p.score)}</b>`) },
+    { k: 'xgi90b', h: 'xGI/90', tip: 'Blend of season and recent xG+xA per 90, shrunk toward position average for small samples', r: (p) => f2(p.xgi90b) },
+    { k: 'delta', h: 'Pts vs xPts', tip: 'Attacking points scored minus attacking points expected from xG/xA. Positive = over-performing (regression risk), negative = due', r: (p) => `<span class="${p.delta > 3 ? 'fx-bad' : p.delta < -3 ? 'fx-good' : ''}">${sgn(p.delta)}</span>` },
+    { k: 'fixEase', h: 'Fixtures', tip: 'Fixture ease over the chosen horizon for this position (higher = easier)', r: (p) => sgn(p.fixEase, 2) },
+    { k: 'security', h: 'Mins %', tip: 'Share of available minutes played over last 3 gameweeks', v: (p) => p.security, r: (p) => Math.round(p.security * 100) + '%' },
+    { k: 'own', h: 'Own %', r: (p) => f1(p.own) },
+    { k: 'rivals', h: 'Rivals', tip: 'How many of your league rivals own him', r: (p) => p.rivals + (p.mine ? ' <span class="fx-tag g">mine</span>' : '') },
+  ];
+
+  // ---------- chart helpers
+  function gwChart(p) {
+    const rs = M.rows[p.id] || [];
+    if (!rs.length) return '<p class="fx-note">No minutes yet.</p>';
+    const W = 560, H = 150, pad = 26, n = M.curGw;
+    const maxY = Math.max(6, ...rs.map((r) => Math.max(r.pts, (r.xg + r.xa) * 4)));
+    const bw = (W - pad * 2) / n;
+    let bars = '', dots = '', xl = '';
+    for (let g = 1; g <= n; g++) {
+      const r = rs.find((q) => q.gw === g), x = pad + (g - 1) * bw;
+      if (r) {
+        const h = (r.pts / maxY) * (H - pad - 8);
+        bars += `<rect x="${x + 2}" y="${H - pad - h}" width="${bw - 4}" height="${h}" fill="currentColor" opacity=".25"><title>GW${g}: ${r.pts} pts, ${r.min} mins, xG ${r.xg} xA ${r.xa}</title></rect>`;
+        const y = H - pad - (((r.xg + r.xa) * 4) / maxY) * (H - pad - 8);
+        dots += `<circle cx="${x + bw / 2}" cy="${y}" r="4" fill="var(--accent)"><title>GW${g} xGI ${f2(r.xg + r.xa)}</title></circle>`;
+      }
+      if (g % 2 === 1 || n < 12) xl += `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${g}</text>`;
+    }
+    return `<svg class="fx-chart" viewBox="0 0 ${W} ${H}" width="100%" style="color:var(--fg)">${bars}${dots}${xl}<line x1="${pad}" x2="${W - pad}" y1="${H - pad}" y2="${H - pad}" stroke="var(--line)"/></svg>
+      <p class="fx-note">Bars = points per gameweek; blue dots = xG+xA (scaled ×4 so they share the axis). Dots well above the bars mean unlucky; bars well above dots mean lucky.</p>`;
+  }
+  function scatter(list) {
+    const W = 640, H = 300, L = 38, B = 28, T = 10, R = 10;
+    if (!list.length) return '<p class="fx-note">Nothing matches these filters.</p>';
+    const xs = list.map((p) => p.price), ys = list.map((p) => p.xgi90b);
+    const x0 = Math.floor(Math.min(...xs)), x1 = Math.ceil(Math.max(...xs)), y1 = Math.max(...ys) * 1.05;
+    const X = (v) => L + ((v - x0) / (x1 - x0 || 1)) * (W - L - R), Y = (v) => H - B - (v / y1) * (H - B - T);
+    const col = { GK: '#b8860b', DEF: '#2e7d4f', MID: '#2b5fd9', FWD: '#b03a5b' };
+    let g = '';
+    for (let i = 0; i <= 4; i++) { const v = (y1 / 4) * i; g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 4}" y="${Y(v) + 3}" text-anchor="end">${v.toFixed(2)}</text>`; }
+    for (let v = x0; v <= x1; v += Math.max(1, Math.round((x1 - x0) / 8))) g += `<text x="${X(v)}" y="${H - 10}" text-anchor="middle">£${v}</text>`;
+    const pts = list.slice(0, 300).map((p) => `<circle data-act="player" data-id="${p.id}" cx="${X(p.price)}" cy="${Y(p.xgi90b)}" r="${p.rivals <= 1 ? 5.5 : 3.5}" fill="${col[p.posName]}" opacity="${p.rivals <= 1 ? 0.95 : 0.45}" style="cursor:pointer"><title>${esc(p.name)} (${p.teamShort}) £${f1(p.price)} xGI/90 ${f2(p.xgi90b)} score ${sgn(p.score)} owned by ${p.rivals} rivals</title></circle>`).join('');
+    return `<svg class="fx-chart" viewBox="0 0 ${W} ${H}" width="100%">${g}${pts}</svg><p class="fx-note">Price vs underlying output (xGI/90). Higher and further left = more output per £. Big solid dots are owned by one rival or fewer. Click a dot for the detail.</p>`;
+  }
+
+  // ---------- views
+  function viewOverview() {
+    const my = M.myM, lead = M.managers.slice().sort((a, b) => a.rank - b.rank)[0];
+    const flaggedXI = my && my.has ? my.xi.filter((k) => k.p.flagged) : [];
+    const consider = M.swaps.filter((s) => /^(Consider|Swap)/.test(s.verdict));
+    const gems = [], traps = [];
+    M.data.teams.forEach((t) => M.teamRun[t.id].fixtures.forEach((x) => { if (x.gap >= 1.2 && x.attDiff <= 2.6) gems.push(x); if (x.gap <= -1.2 && x.attDiff >= 3.4) traps.push(x); }));
+    const teamsByAtt = M.data.teams.slice().sort((a, b) => M.teamRun[b.id].attEase - M.teamRun[a.id].attEase);
+    const under = M.opportunities.filter((p) => p.rivals <= 1 && !p.mine && p.own < 30 && p.status === 'a').slice(0, 6);
+    const rivalsSorted = M.managers.filter((m) => m.has && !m.me).sort((a, b) => b.m_score - a.m_score);
+    return `<div class="fx-kpis">
+      <div class="fx-kpi"><b>${my ? '#' + my.rank : '–'}</b><span>My rank of ${M.managers.length}${my && lead ? ` · ${lead.tot - my.tot} pts behind ${esc(lead.mgr)}` : ''}</span></div>
+      <div class="fx-kpi"><b>${flaggedXI.length}</b><span>Flagged players in my XI</span></div>
+      <div class="fx-kpi"><b>${consider.length}</b><span>Players worth a look for a swap</span></div>
+      <div class="fx-kpi"><b>${M.gaps.length}</b><span>Players several rivals own that I don't</span></div>
+      <div class="fx-kpi"><b>${esc(M.teamById[teamsByAtt[0].id].short)}</b><span>Softest attacking run, next ${M.horizonGws.length} GWs</span></div></div>
+    <div class="fx-grid">
+      <div class="fx-card"><h2>Under-leveraged: strong numbers, almost nobody owns them</h2><p class="fx-note">Owned by 0-1 of your rivals, under 30% overall, available. Ranked by opportunity score.</p>
+        ${table('ov-under', colsPlayer().filter((c) => ['name', 'pos', 'team', 'price', 'score', 'xgi90b', 'rivals'].includes(c.k)), under, { row: { act: 'player', id: (p) => p.id }, sort: { k: 'score', d: -1 } })}</div>
+      <div class="fx-card"><h2>Fixtures the official FDR gets wrong</h2><p class="fx-note">Model difficulty from real xG vs the official rating, for attackers. "Hidden gems" look hard officially but are soft in practice; "traps" are the reverse.</p>
+        <h3>Hidden gems</h3>${fxList(gems.sort((a, b) => b.gap - a.gap).slice(0, 5))}<h3>Traps</h3>${fxList(traps.sort((a, b) => a.gap - b.gap).slice(0, 5))}</div></div>
+    <div class="fx-grid">
+      <div class="fx-card"><h2>Rival watch</h2><p class="fx-note">Rivals whose XI looks strongest on the numbers right now (not just current points).</p>
+        ${rivalsSorted.slice(0, 4).map((m) => `<p><a class="fx-link" data-act="manager" data-id="${m.e}"><b>${esc(m.mgr)}</b></a> <span class="fx-mut">#${m.rank}, ${m.tot} pts</span><br>${m.strengths.slice(0, 2).map((s) => `<span class="fx-tag g">${esc(s)}</span>`).join('')}${m.weaknesses.slice(0, 1).map((s) => `<span class="fx-tag b">${esc(s)}</span>`).join('')}</p>`).join('') || '<p class="fx-note">No squad data yet.</p>'}</div>
+      <div class="fx-card"><h2>My squad: what needs attention</h2><p class="fx-note">Only players that are flagged or clearly underperforming the field. Anything else is a hold.</p>
+        ${consider.length || flaggedXI.length ? '<ul class="fx-ul">' + M.swaps.filter((s) => s.verdict !== 'Hold' && s.verdict !== 'Not enough data' && s.verdict !== 'Bench (not scored)').map((s) => `<li>${pl(s.p, flag(s.p))}: ${esc(s.verdict)}${s.cands[0] ? ` → ${pl(s.cands[0])} (${sgn(s.gain)} score, £${f1(s.cands[0].price)}m)` : ''}</li>`).join('') + '</ul>' : '<p>Nothing is broken. Hold.</p>'}</div></div>`;
+  }
+  function fxList(a) {
+    if (!a.length) return '<p class="fx-note">None in this window.</p>';
+    return '<ul class="fx-ul">' + a.map((x) => `<li><b>${tm(x.team)}</b> GW${x.gw} ${x.venue === 'H' ? 'vs' : '@'} ${esc(x.oppShort)}: official ${x.official}, model ${f1(x.attDiff)}</li>`).join('') + '</ul>';
+  }
+
+  function viewRivals() {
+    const rows = M.managers.filter((m) => m.has);
+    const cols = [
+      { k: 'rank', h: '#', r: (m) => m.rank }, { k: 'mgr', h: 'Manager', l: 1, v: (m) => m.mgr, r: (m) => `<b>${esc(m.mgr)}</b> <span class="fx-mut">${esc(m.team)}</span>` },
+      { k: 'tot', h: 'Pts', r: (m) => m.tot }, { k: 'gwp', h: 'GW', r: (m) => m.gwp },
+      { k: 'r_m_attack', h: 'Attack', tip: 'Rank of XI attacking output (xGI/90 adjusted for minutes security). 1 = best', v: (m) => m.r_m_attack, r: (m) => '#' + m.r_m_attack },
+      { k: 'r_m_fixtures', h: 'Fixtures', tip: 'Rank of XI fixture outlook over the horizon. 1 = easiest', v: (m) => m.r_m_fixtures, r: (m) => '#' + m.r_m_fixtures },
+      { k: 'm_risk', h: 'Risk', tip: 'Flagged + rotation-prone starters (lower is safer)', r: (m) => f1(m.m_risk) },
+      { k: 'm_regress', h: 'Over-perf', tip: 'Points scored above xG/xA across their XI (higher = more regression risk)', r: (m) => f1(m.m_regress) },
+      { k: 'shared', h: 'Shared w/ me', r: (m) => (m.me ? '–' : m.shared) },
+    ];
+    let detail = '';
+    const sel = M.managers.find((m) => m.e === state.mgr);
+    if (sel && sel.has) detail = managerDetail(sel);
+    return `<div class="fx-card"><h2>League: strengths and weaknesses</h2><p class="fx-note">Click a manager to drill into their squad. Ranks compare the whole league on underlying numbers, not points so far.</p>
+      ${table('rivals', cols, rows, { row: { act: 'manager', id: (m) => m.e }, cls: (m) => (m.me ? 'me' : ''), sort: { k: 'rank', d: 1 } })}</div>${detail}`;
+  }
+  function managerDetail(m) {
+    const cols = [{ k: 'slot', h: 'Slot', r: (k) => (k.slot <= 11 ? k.slot : 'bench') }].concat(colsPlayer().filter((c) => ['name', 'pos', 'team', 'price', 'score', 'xgi90b', 'delta', 'fixEase', 'security', 'rivals'].includes(c.k)).map((c) => Object.assign({}, c, { v: (k) => (c.v ? c.v(k.p) : k.p[c.k]), r: (k) => c.r(k.p) + (c.k === 'name' ? (k.cap ? ' <span class="fx-tag">C</span>' : k.vice ? ' <span class="fx-tag">V</span>' : '') : '') })));
+    return `<div class="fx-card"><button class="fx-btn fx-x" data-act="copy" data-what="manager" data-id="${m.e}">Copy for Claude</button><h2>${esc(m.mgr)} · ${esc(m.team)}</h2>
+      <p class="fx-note">#${m.rank} · ${m.tot} pts · squad £${f1(m.val)}m · bank £${f1(m.bank)}m${m.chip ? ' · chip: ' + esc(m.chip) : ''}${m.me ? ' · (you)' : ` · shares ${m.shared} of 15 with you`}</p>
+      <div class="fx-grid"><div><h3>Strengths</h3>${m.strengths.length ? m.strengths.map((s) => `<span class="fx-tag g">${esc(s)}</span>`).join('<br>') : '<span class="fx-mut">Nothing stands out</span>'}</div>
+      <div><h3>Weaknesses</h3>${m.weaknesses.length ? m.weaknesses.map((s) => `<span class="fx-tag b">${esc(s)}</span>`).join('<br>') : '<span class="fx-mut">Nothing stands out</span>'}</div></div>
+      ${table('mgr-squad', cols, m.picks, { sort: { k: 'slot', d: 1 }, row: { act: 'player', id: (k) => k.id } })}
+      ${m.me ? '' : `<h3>Players they own that you don't</h3><p>${m.picks.filter((k) => !k.p.mine).map((k) => pl(k.p, '')).join(', ') || '—'}</p>`}</div>`;
+  }
+
+  function viewMine() {
+    const my = M.myM;
+    if (!my || !my.has) return '<div class="fx-err">Your squad isn\'t in the data yet (picks appear after the gameweek deadline).</div>';
+    const cols = [
+      { k: 'slot', h: 'Slot', v: (s) => s.pick.slot, r: (s) => (s.pick.slot <= 11 ? s.pick.slot : 'bench') },
+      { k: 'name', h: 'Player', l: 1, v: (s) => s.p.name, r: (s) => pl(s.p, flag(s.p) + (s.pick.cap ? ' <span class="fx-tag">C</span>' : '')) },
+      { k: 'pos', h: 'Pos', l: 1, v: (s) => s.p.pos, r: (s) => pos(s.p) }, { k: 'team', h: 'Club', l: 1, v: (s) => s.p.teamShort, r: (s) => esc(s.p.teamShort) },
+      { k: 'price', h: '£m', v: (s) => s.p.price, r: (s) => f1(s.p.price) },
+      { k: 'score', h: 'Score', v: (s) => s.p.score, r: (s) => (s.p.score == null ? '–' : sgn(s.p.score)) },
+      { k: 'pct', h: 'Rank in pos', tip: 'Percentile among scored players in the same position', v: (s) => s.p.pct, r: (s) => (s.p.pct == null ? '–' : Math.round(s.p.pct * 100) + '%') },
+      { k: 'verdict', h: 'Verdict', l: 1, v: (s) => s.verdict, r: (s) => `<span class="${/^Hold/.test(s.verdict) ? 'fx-mut' : /Swap|Consider/.test(s.verdict) ? 'fx-bad' : ''}">${esc(s.verdict)}</span>` },
+      { k: 'alt', h: 'Best alternative', l: 1, v: (s) => (s.cands[0] ? s.gain : -99), r: (s) => (s.cands[0] && /Swap|Consider|Watch/.test(s.verdict) ? `${pl(s.cands[0])} £${f1(s.cands[0].price)}m <span class="fx-good">${sgn(s.gain)}</span>` : '<span class="fx-mut">–</span>') },
+    ];
+    const exp = M.clubExposure.filter((c) => c.rivalAvg >= 1.2 && c.mine === 0).slice(0, 6);
+    return `<div class="fx-card"><button class="fx-btn fx-x" data-act="copy" data-what="manager" data-id="${my.e}">Copy for Claude</button><h2>My squad: hold or fix?</h2>
+      <p class="fx-note">Bank £${f1(my.bank)}m. A player is only flagged for a swap if he's below the median for his position (or injured/doubtful) AND an affordable replacement scores at least ${M.opts.swapThreshold} better. Replacement cost uses current prices, not your selling prices, and respects the 3-per-club limit.</p>
+      ${table('mine', cols, M.swaps, { sort: { k: 'slot', d: 1 }, row: { act: 'player', id: (s) => s.p.id } })}</div>
+      <div class="fx-grid"><div class="fx-card"><h2>Coverage gaps</h2><p class="fx-note">Owned by at least a quarter of your rivals, not by you. If these haul, rivals gain and you don't.</p>
+        ${table('gaps', colsPlayer().filter((c) => ['name', 'pos', 'team', 'price', 'score', 'xgi90b', 'rivals'].includes(c.k)), M.gaps, { sort: { k: 'rivals', d: -1 }, row: { act: 'player', id: (p) => p.id }, maxH: '22rem' })}</div>
+      <div class="fx-card"><h2>Clubs rivals own that I don't</h2><p class="fx-note">Average rival players per club vs mine, with the club's attacking fixture run.</p>
+        ${exp.length ? '<ul class="fx-ul">' + exp.map((c) => `<li><b>${esc(c.team.short)}</b>: rivals avg ${f1(c.rivalAvg)} players, me 0 · attack run ${sgn(c.run.attEase, 2)}, defence run ${sgn(c.run.defEase, 2)}</li>`).join('') + '</ul>' : '<p>No big club gaps.</p>'}
+        <h3>My differentials</h3><p class="fx-note">Players only you own.</p><p>${M.myUnique.map((p) => pl(p)).join(', ') || '—'}</p></div></div>`;
+  }
+
+  function viewOpps() {
+    let list = M.opportunities.filter((p) => (state.oppPos === 'ALL' || p.posName === state.oppPos) && p.rivals <= state.oppMaxRivals && p.own <= state.oppMaxOwn && p.price <= state.oppMaxPrice);
+    const chips = ['ALL', 'GK', 'DEF', 'MID', 'FWD'].map((x) => `<button class="fx-chip" aria-pressed="${state.oppPos === x}" data-act="oppPos" data-v="${x}">${x}</button>`).join('');
+    return `<div class="fx-card"><h2>Opportunities</h2><p class="fx-note">Every scored player ranked by opportunity score. Use the filters to hunt for under-owned or cheaper options.</p>
+      <div class="fx-chips">${chips}
+        <label class="fx-mut">Max rivals owning <input class="fx-in" type="number" min="0" max="18" style="width:4rem" value="${state.oppMaxRivals}" data-act="oppNum" data-v="oppMaxRivals"></label>
+        <label class="fx-mut">Max overall own % <input class="fx-in" type="number" min="0" max="100" style="width:4.5rem" value="${state.oppMaxOwn}" data-act="oppNum" data-v="oppMaxOwn"></label>
+        <label class="fx-mut">Max price £m <input class="fx-in" type="number" min="3.5" max="15" step="0.5" style="width:4.5rem" value="${state.oppMaxPrice}" data-act="oppNum" data-v="oppMaxPrice"></label></div>
+      ${scatter(list)}</div>
+      <div class="fx-card"><h2>${list.length} players</h2>${table('opps', colsPlayer(), list, { sort: { k: 'score', d: -1 }, row: { act: 'player', id: (p) => p.id }, limit: 150 })}</div>`;
+  }
+
+  function viewFixtures() {
+    const modes = [['att', 'Attack (model)'], ['def', 'Defence (model)'], ['off', 'Official FDR'], ['gap', 'Official vs model']];
+    const key = (x) => (state.fx === 'att' ? x.attDiff : state.fx === 'def' ? x.defDiff : state.fx === 'off' ? x.official : 3 + (x.gap / 2));
+    const rows = M.data.teams.slice().sort((a, b) => {
+      const ra = M.teamRun[a.id], rb = M.teamRun[b.id];
+      const f = state.fx === 'def' ? 'defEase' : state.fx === 'off' ? 'officialEase' : 'attEase';
+      return rb[f] - ra[f];
+    });
+    const head = M.horizonGws.map((g) => `<th>GW${g}</th>`).join('');
+    const body = rows.map((t) => {
+      const r = M.teamRun[t.id];
+      return `<tr><td class="l"><a class="fx-link" data-act="team" data-id="${t.id}"><b>${esc(t.short)}</b></a></td>${M.horizonGws.map((g) => {
+        const fx = r.fixtures.filter((x) => x.gw === g);
+        if (!fx.length) return '<td class="c blank">–</td>';
+        return `<td class="c" style="background:${fx.length === 1 ? diffColor(key(fx[0])) : 'linear-gradient(90deg,' + fx.map((x) => diffColor(key(x))).join(',') + ')'}" title="${esc(fx.map((x) => `${x.venue === 'H' ? 'vs' : '@'} ${x.oppShort}: official ${x.official}, model att ${f1(x.attDiff)} / def ${f1(x.defDiff)}`).join('\n'))}">${fx.map((x) => `${esc(x.oppShort)}<small>${x.venue}${state.fx === 'off' ? ' ' + x.official : state.fx === 'gap' ? ' ' + sgn(x.gap) : ' ' + f1(state.fx === 'def' ? x.defDiff : x.attDiff)}</small>`).join('')}</td>`;
+      }).join('')}<td>${sgn(r.attEase, 2)}</td><td>${sgn(r.defEase, 2)}</td><td>${sgn(r.officialEase, 2)}</td></tr>`;
+    }).join('');
+    return `<div class="fx-card"><h2>Fixture runs: model vs official</h2>
+      <p class="fx-note">Model difficulty comes from what each opponent actually concedes/creates (xG), split by home and away and blended with recent form (settings below). Green = easy, red = hard. Doubles show two fixtures, blanks show –. Teams are sorted by run ease for the selected view.</p>
+      <div class="fx-chips">${modes.map((m) => `<button class="fx-chip" aria-pressed="${state.fx === m[0]}" data-act="fxMode" data-v="${m[0]}">${m[1]}</button>`).join('')}</div>
+      <div class="fx-scroll"><table class="fx-t fx-heat"><thead><tr><th class="l">Team</th>${head}<th title="Attacking fixture ease over horizon (higher = easier)">Att ease</th><th title="Defensive fixture ease over horizon">Def ease</th><th title="Official FDR ease over horizon">Official</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+  }
+
+  function viewPlayers() {
+    let list = Object.values(M.P).filter((p) => (state.plPos === 'ALL' || p.posName === state.plPos) && (!state.q || p.name.toLowerCase().includes(state.q.toLowerCase()) || p.teamShort.toLowerCase() === state.q.toLowerCase()) && p.min > 0);
+    return `<div class="fx-card"><h2>All players</h2><div class="fx-chips">${['ALL', 'GK', 'DEF', 'MID', 'FWD'].map((x) => `<button class="fx-chip" aria-pressed="${state.plPos === x}" data-act="plPos" data-v="${x}">${x}</button>`).join('')}
+      <input class="fx-in" id="q" placeholder="Search name or club (e.g. ARS)" value="${esc(state.q)}"></div>
+      ${table('players', colsPlayer(), list, { sort: { k: 'score', d: -1 }, row: { act: 'player', id: (p) => p.id }, limit: 200 })}</div>`;
+  }
+
+  // ---------- drawers
+  function drawerPlayer(p) {
+    const fx = M.teamFixtures[p.team].slice(0, 8);
+    const owners = M.managers.filter((m) => m.has && m.picks.some((k) => k.id === p.id));
+    const alts = M.cheaperAlternatives(p.id);
+    const tile = (b, s) => `<div class="fx-tile"><b>${b}</b><span>${s}</span></div>`;
+    return `<button class="fx-btn fx-x" data-act="close">Close ✕</button><h2 style="font-size:1.25rem">${esc(p.name)} ${flag(p)}</h2>
+      <p class="fx-note">${pos(p)} ${esc(M.teamById[p.team].name)} · £${f1(p.price)}m · ${f1(p.own)}% owned overall${p.news ? ' · ' + esc(p.news) : ''}${p.pen ? ' · pens #' + p.pen : ''}${p.cor ? ' · corners #' + p.cor : ''}</p>
+      <div class="fx-tiles">${tile(p.score == null ? '–' : sgn(p.score), 'Opportunity score' + (p.pct != null ? ' (' + Math.round(p.pct * 100) + 'th pct in pos)' : ''))}${tile(f2(p.xgi90b), 'xGI/90 (blended)')}${tile(`${f2(p.xg)} / ${f2(p.xa)}`, 'Season xG / xA')}${tile(`${p.g} / ${p.a}`, 'Goals / assists')}${tile(sgn(p.delta), 'Attacking pts vs expected')}${tile(Math.round(p.security * 100) + '%', 'Minutes security (last 3 GW)')}${tile(`${f2(p.recXgi)} vs ${p.recPts} pts`, `Last ${M.opts.recent} GW: xGI vs points`)}${tile(p.rivals + ' of ' + M.rivals.length, 'Rivals owning him')}</div>
+      ${gwChart(p)}
+      <h3>Score breakdown</h3><p class="fx-note">${p.parts ? Object.keys(p.parts).map((k) => `${k} ${sgn(p.parts[k], 2)}`).join(' · ') + (p.availPenalty ? ` · availability −${f1(p.availPenalty)}` : '') : 'Not enough minutes to score yet.'}</p>
+      <h3>Upcoming fixtures</h3><table class="fx-t"><thead><tr><th class="l">GW</th><th class="l">Opp</th><th>Official</th><th>Model att</th><th>Model def</th></tr></thead><tbody>${fx.map((x) => `<tr><td class="l">${x.gw}</td><td class="l">${x.venue === 'H' ? 'vs' : '@'} ${esc(x.oppShort)}</td><td>${x.official}</td><td style="color:${x.attDiff <= 2.5 ? 'var(--good)' : x.attDiff >= 3.5 ? 'var(--bad)' : 'inherit'}">${f1(x.attDiff)}</td><td style="color:${x.defDiff <= 2.5 ? 'var(--good)' : x.defDiff >= 3.5 ? 'var(--bad)' : 'inherit'}">${f1(x.defDiff)}</td></tr>`).join('')}</tbody></table>
+      <h3>Owned by</h3><p>${owners.map((m) => esc(m.mgr)).join(', ') || 'No one in your league.'}</p>
+      <h3>Similar output, cheaper</h3>${alts.length ? '<ul class="fx-ul">' + alts.map((c) => `<li>${pl(c)} (${esc(c.teamShort)}) £${f1(c.price)}m · ${p.pos <= 2 ? 'score ' + sgn(c.score) + ' vs ' + sgn(p.score) : 'xGI/90 ' + f2(c.xgi90b) + ' vs ' + f2(p.xgi90b)} · ${c.rivals} rivals</li>`).join('') + '</ul>' : '<p class="fx-note">No clearly cheaper player with similar output.</p>'}
+      <p><button class="fx-btn" data-act="copy" data-what="player" data-id="${p.id}">Copy for Claude</button></p>`;
+  }
+  function drawerTeam(t) {
+    const pr = M.teamProfile[t.id], run = M.teamRun[t.id];
+    const ps = Object.values(M.P).filter((p) => p.team === t.id && p.min > 0 && p.score !== null).sort((a, b) => b.score - a.score).slice(0, 10);
+    return `<button class="fx-btn fx-x" data-act="close">Close ✕</button><h2 style="font-size:1.25rem">${esc(t.name)}</h2>
+      <div class="fx-tiles"><div class="fx-tile"><b>${f2(pr.all.xgf)} / ${f2(pr.all.xga)}</b><span>xG for / against per match (season)</span></div><div class="fx-tile"><b>${f2(pr.recent.xgf)} / ${f2(pr.recent.xga)}</b><span>Last ${pr.recent.n} matches</span></div>
+      <div class="fx-tile"><b>${pr.venue.H.rawXgf == null ? '–' : f2(pr.venue.H.rawXgf)} / ${pr.venue.H.rawXga == null ? '–' : f2(pr.venue.H.rawXga)}</b><span>Home xG for / against</span></div><div class="fx-tile"><b>${pr.venue.A.rawXgf == null ? '–' : f2(pr.venue.A.rawXgf)} / ${pr.venue.A.rawXga == null ? '–' : f2(pr.venue.A.rawXga)}</b><span>Away xG for / against</span></div>
+      <div class="fx-tile"><b>${sgn(run.attEase, 2)} / ${sgn(run.defEase, 2)}</b><span>Attack / defence fixture ease (next ${M.horizonGws.length})</span></div></div>
+      <p class="fx-note">League average ${f2(M.lgXG)} xG per team per match. Team xG is summed from player xG; double gameweeks are averaged per match.</p>
+      <h3>Best-scoring players</h3>${table('teamP', colsPlayer().filter((c) => ['name', 'pos', 'price', 'score', 'xgi90b', 'rivals'].includes(c.k)), ps, { sort: { k: 'score', d: -1 }, row: { act: 'player', id: (p) => p.id } })}`;
+  }
+
+  // ---------- copy for Claude
+  function copyText(what, id) {
+    id = +id;
+    if (what === 'player') {
+      const p = M.P[id], fx = M.teamFixtures[p.team].slice(0, M.opts.horizon);
+      return `FPL player check: ${p.name} (${p.teamShort}, ${p.posName}, £${f1(p.price)}m, ${f1(p.own)}% owned, ${p.rivals}/${M.rivals.length} rivals own him).
+Season: ${p.min} mins, ${p.g}G ${p.a}A, xG ${f2(p.xg)}, xA ${f2(p.xa)}, ${p.pts} pts. xGI/90 blended ${f2(p.xgi90b)}; attacking pts vs expected ${sgn(p.delta)}.
+Last ${M.opts.recent} GW: xGI ${f2(p.recXgi)}, points ${p.recPts}. Minutes security ${Math.round(p.security * 100)}%. Status: ${p.status}${p.news ? ' (' + p.news + ')' : ''}.
+Opportunity score ${p.score == null ? 'n/a' : sgn(p.score)}. Next fixtures (official FDR / model attack difficulty): ${fx.map((x) => `GW${x.gw} ${x.venue === 'H' ? 'vs' : '@'} ${x.oppShort} ${x.official}/${f1(x.attDiff)}`).join(', ')}.
+Question: is he worth buying/holding/selling for my mini league, and what is the risk?`;
+    }
+    const m = M.managers.find((x) => x.e === id);
+    return `FPL mini-league manager check: ${m.mgr} (${m.team}), rank #${m.rank}, ${m.tot} pts, bank £${f1(m.bank)}m${m.chip ? ', chip ' + m.chip : ''}.
+XI: ${m.xi.map((k) => `${k.p.name}${k.cap ? ' (C)' : ''}`).join(', ')}. Bench: ${m.bench.map((k) => k.p.name).join(', ')}.
+Strengths: ${m.strengths.join('; ') || 'none flagged'}. Weaknesses: ${m.weaknesses.join('; ') || 'none flagged'}.
+Shared with me: ${m.me ? 'n/a' : m.shared + ' of 15'}.
+Question: what are this squad's biggest strengths/weaknesses and how should I position against it${m.me ? ' (this is my own squad)' : ''}?`;
+  }
+  function toast(msg) { const d = document.createElement('div'); d.className = 'fx-toast'; d.textContent = msg; document.body.appendChild(d); setTimeout(() => d.remove(), 2200); }
+  function copy(text) {
+    const done = () => toast('Copied. Paste it into Claude.');
+    try { navigator.clipboard.writeText(text).then(done, fallback); } catch (e) { fallback(); }
+    function fallback() { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch (e) { toast('Copy failed: select the text manually'); } ta.remove(); }
+  }
+
+  // ---------- settings
+  function settingsHtml() {
+    const o = M.opts, w = o.weights;
+    const rng = (id, label, min, max, step, val) => `<label>${label}: <b id="v-${id}">${val}</b><input type="range" data-act="set" data-k="${id}" min="${min}" max="${max}" step="${step}" value="${val}"></label>`;
+    return `<details class="fx-set"><summary>Settings: horizon, form window, score weights</summary><div class="fx-setg">
+      ${rng('horizon', 'Fixture horizon (gameweeks)', 1, 12, 1, o.horizon)}${rng('recent', 'Recent-form window (gameweeks)', 2, 10, 1, o.recent)}
+      ${rng('recentWeight', 'Weight on recent form vs season', 0, 1, 0.1, o.recentWeight)}${rng('minMinutes', 'Minimum season minutes to be scored', 0, 900, 90, o.minMinutes)}
+      ${rng('swapThreshold', 'Score gain needed to suggest a swap', 0.5, 4, 0.1, o.swapThreshold)}
+      ${['xgi', 'fixtures', 'value', 'regress', 'security'].map((k) => rng('w_' + k, 'Weight: ' + ({ xgi: 'underlying output (xGI/90)', fixtures: 'fixture ease', value: 'value per £', regress: 'due for returns', security: 'minutes security' })[k], 0, 1, 0.05, w[k])).join('')}
+      </div><p><button class="fx-btn" data-act="reset">Reset to defaults</button></p></details>`;
+  }
+
+  // ---------- render
+  const TABS = [['overview', 'Overview'], ['rivals', 'Rivals'], ['mine', 'My team'], ['opps', 'Opportunities'], ['fixtures', 'Fixtures'], ['players', 'Players']];
+  function render() {
+    const views = { overview: viewOverview, rivals: viewRivals, mine: viewMine, opps: viewOpps, fixtures: viewFixtures, players: viewPlayers };
+    const m = data.meta;
+    let drawer = '';
+    if (state.drill) {
+      const inner = state.drill.type === 'player' ? drawerPlayer(M.P[state.drill.id]) : drawerTeam(M.teamById[state.drill.id]);
+      drawer = `<div class="fx-over" data-act="close"></div><aside class="fx-draw">${inner}</aside>`;
+    }
+    $app.innerHTML = `<div class="fx-top"><div><h1>${esc(m.title || 'FPL Edge')}</h1><p class="fx-sub">${esc(m.league.name)} · gameweek ${m.gw} · next fixtures GW${M.nextGw}</p><p class="fx-note">Data updated ${new Date(m.updated).toLocaleString()} · xG from the official FPL feed · difficulty and scores are model estimates, treat them as a second opinion, not gospel.</p></div></div>
+      <div class="fx-tabs" role="tablist">${TABS.map((t) => `<button class="fx-tab" role="tab" aria-selected="${state.tab === t[0]}" data-act="tab" data-id="${t[0]}">${t[1]}</button>`).join('')}</div>
+      ${views[state.tab]()}${settingsHtml()}${drawer}`;
+    const q = document.getElementById('q');
+    if (q && state.focusQ) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+  }
+  const keepScroll = (fn) => { const y = window.scrollY; fn(); window.scrollTo(0, y); };
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]'); if (!el) return;
+    const a = el.dataset.act, id = el.dataset.id;
+    if (a === 'tab') { state.tab = id; state.drill = null; render(); window.scrollTo(0, 0); }
+    else if (a === 'player') { state.drill = { type: 'player', id: +id }; render(); }
+    else if (a === 'team') { state.drill = { type: 'team', id: +id }; render(); }
+    else if (a === 'manager') { state.tab = 'rivals'; state.mgr = +id; state.drill = null; render(); setTimeout(() => window.scrollTo({ top: 360, behavior: 'smooth' }), 0); }
+    else if (a === 'close') { if (e.target.closest('.fx-draw') && !el.classList.contains('fx-x')) return; state.drill = null; keepScroll(render); }
+    else if (a === 'sort') { state.sort[el.dataset.table] = { k: el.dataset.k, d: +el.dataset.d }; keepScroll(render); }
+    else if (a === 'oppPos') { state.oppPos = el.dataset.v; keepScroll(render); }
+    else if (a === 'plPos') { state.plPos = el.dataset.v; keepScroll(render); }
+    else if (a === 'fxMode') { state.fx = el.dataset.v; keepScroll(render); }
+    else if (a === 'copy') { copy(copyText(el.dataset.what, id)); }
+    else if (a === 'reset') { state.settings = {}; saveSettings(); rebuild(); keepScroll(render); }
+  });
+  document.addEventListener('input', (e) => {
+    const el = e.target.closest('[data-act]'); if (!el) return;
+    if (el.dataset.act === 'set') {
+      const k = el.dataset.k, v = +el.value;
+      if (k.startsWith('w_')) { state.settings.weights = Object.assign({}, state.settings.weights || {}, { [k.slice(2)]: v }); } else state.settings[k] = v;
+      const out = document.getElementById('v-' + k); if (out) out.textContent = v;
+      clearTimeout(state.t); state.t = setTimeout(() => { saveSettings(); rebuild(); const d = document.querySelector('.fx-set'); const open = d && d.open; keepScroll(render); const nd = document.querySelector('.fx-set'); if (nd && open) nd.open = true; }, 200);
+    } else if (el.dataset.act === 'oppNum') { state[el.dataset.v] = +el.value; clearTimeout(state.t2); state.t2 = setTimeout(() => keepScroll(render), 300); }
+  });
+  document.addEventListener('input', (e) => { if (e.target.id === 'q') { state.q = e.target.value; state.focusQ = true; clearTimeout(state.t3); state.t3 = setTimeout(() => { render(); }, 150); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.drill) { state.drill = null; keepScroll(render); } });
+
+  fetch('data/latest.json?_=' + Date.now()).then((r) => { if (!r.ok) throw new Error('data/latest.json not found yet. Run the "Refresh data" workflow once from the Actions tab.'); return r.json(); })
+    .then((d) => { data = d; rebuild(); render(); })
+    .catch((err) => { $app.innerHTML = `<div class="fx-err"><b>Couldn't load data.</b><br>${esc(err.message)}</div>`; });
+})();
