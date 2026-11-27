@@ -10,6 +10,8 @@ and fixture difficulty built from real xG rather than the official FDR.
 - `analysis.js` does all the maths in your browser, so the sliders in **Settings** (fixture horizon, form window, score weights per position, swap threshold) update everything instantly.
 - `app.js` + `styles.css` + `index.html` are the interface. Click any manager, player or team to drill down.
 
+Anyone can pick their own team from the "Viewing as" dropdown at the top; the choice is saved in their browser, so you can share the link as is.
+
 ## One-time setup
 1. Create a new GitHub repo (e.g. `fpl-minileague`) and upload all of these files to the `main` branch.
 2. **Settings > Actions > General > Workflow permissions**: choose *Read and write permissions*.

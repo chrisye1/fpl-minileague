@@ -295,7 +295,7 @@ Question: what are this squad's biggest strengths/weaknesses and how should I po
       const inner = state.drill.type === 'player' ? drawerPlayer(M.P[state.drill.id]) : drawerTeam(M.teamById[state.drill.id]);
       drawer = `<div class="fx-over" data-act="close"></div><aside class="fx-draw">${inner}</aside>`;
     }
-    $app.innerHTML = `<div class="fx-top"><div><h1>${esc(m.title || 'FPL Edge')}</h1><p class="fx-sub">${esc(m.league.name)} · gameweek ${m.gw} · next fixtures GW${M.nextGw}</p><p class="fx-note">Data updated ${new Date(m.updated).toLocaleString()} · xG from the official FPL feed · difficulty and scores are model estimates, treat them as a second opinion, not gospel.</p>${m.leagueStale ? '<p class="fx-note fx-bad">Rival and league data is from an earlier refresh: the FPL league service was unavailable on the latest run.</p>' : ''}</div></div>
+    $app.innerHTML = `<div class="fx-top"><div><h1>${esc(m.title || 'FPL Edge')}</h1><p class="fx-sub">${esc(m.league.name)} · gameweek ${m.gw} · next fixtures GW${M.nextGw}</p><p class="fx-note"><label>Viewing as: <select data-act="pickMe">${M.managers.slice().sort((a, b) => a.rank - b.rank).map((x) => `<option value="${x.e}" ${x.me ? 'selected' : ''}>#${x.rank} ${esc(x.mgr)} (${esc(x.team)})</option>`).join('')}</select></label> Pick your own team to get your own view: swaps, gaps and rival comparisons all switch to you (saved in this browser).</p><p class="fx-note">Data updated ${new Date(m.updated).toLocaleString()} · xG from the official FPL feed · difficulty and scores are model estimates, treat them as a second opinion, not gospel.</p>${m.leagueStale ? '<p class="fx-note fx-bad">Rival and league data is from an earlier refresh: the FPL league service was unavailable on the latest run.</p>' : ''}</div></div>
       <div class="fx-tabs" role="tablist">${TABS.map((t) => `<button class="fx-tab" role="tab" aria-selected="${state.tab === t[0]}" data-act="tab" data-id="${t[0]}">${t[1]}</button>`).join('')}</div>
       ${views[state.tab]()}${settingsHtml()}${drawer}`;
     const q = document.getElementById('q');
@@ -319,6 +319,7 @@ Question: what are this squad's biggest strengths/weaknesses and how should I po
     else if (a === 'copy') { copy(copyText(el.dataset.what, id)); }
     else if (a === 'reset') { state.settings = {}; saveSettings(); rebuild(); keepScroll(render); }
   });
+  document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.act === 'pickMe') { state.settings.me = +e.target.value; saveSettings(); rebuild(); state.drill = null; state.mgr = null; render(); window.scrollTo(0, 0); } });
   document.addEventListener('input', (e) => {
     const el = e.target.closest('[data-act]'); if (!el) return;
     if (el.dataset.act === 'set') {

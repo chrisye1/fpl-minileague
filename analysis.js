@@ -41,7 +41,7 @@
     opts.wpos = {};
     [1, 2, 3, 4].forEach((k) => { opts.wpos[k] = Object.assign({}, DEFAULTS.wpos[k], ((userOpts && userOpts.wpos) || {})[k] || {}); });
     const curGw = data.meta.gw;
-    const me = data.meta.me;
+    const me = (userOpts && userOpts.me) || data.meta.me;
 
     const teamById = {}; data.teams.forEach((t) => { teamById[t.id] = t; });
     const P = {}; data.players.forEach((p) => { P[p.id] = Object.assign({}, p, { posName: POS[p.pos], teamShort: teamById[p.team].short }); });
