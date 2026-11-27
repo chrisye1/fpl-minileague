@@ -30,7 +30,8 @@ for (const t of teams) for (const [pos, n, base] of posPlan) for (let k = 0; k <
     const rxg = Math.round(f * rnd() * 2 * 100) / 100, rxa = Math.round(f * 0.6 * rnd() * 2 * 100) / 100, rxgc = Math.round(rnd() * 2.2 * 100) / 100;
     const rg = rnd() < rxg * 0.9 ? 1 : 0, ra = rnd() < rxa ? 1 : 0, rb = rnd() < 0.15 ? 1 : 0;
     const rp = 2 + rg * (pos === 4 ? 4 : pos === 3 ? 5 : 6) + ra * 3 + rb + (pos <= 2 && rnd() < 0.3 ? 4 : 0);
-    rows.push([w, m, rp, rg, ra, rxg, rxa, rxgc, rb, m >= 60 ? 1 : 0]);
+    const rcs = m >= 60 && rnd() < 0.3 ? 1 : 0, rsv = pos === 1 ? Math.floor(rnd() * 6) : 0, rdc = m >= 60 && pos > 1 && rnd() < 0.25 ? 1 : 0;
+    rows.push([w, m, rp, rg, ra, rxg, rxa, rxgc, rb, m >= 60 ? 1 : 0, rcs, rsv, rdc, rcs ? 0 : 1]);
     min += m; xg += rxg; xa += rxa; xgc += rxgc; g += rg; a += ra; pts += rp; bonus += rb; if (m >= 60) starts++;
   }
   if (rows.length) gw[id] = rows;

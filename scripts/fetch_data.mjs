@@ -53,7 +53,8 @@ lives.forEach((live, i) => {
     const s = el.stats;
     if (!s || !s.minutes) continue;
     (gw[el.id] ||= []).push([i + 1, s.minutes, s.total_points, s.goals_scored, s.assists,
-      r2(s.expected_goals), r2(s.expected_assists), r2(s.expected_goals_conceded), s.bonus, s.starts || 0]);
+      r2(s.expected_goals), r2(s.expected_assists), r2(s.expected_goals_conceded), s.bonus, s.starts || 0,
+      s.clean_sheets || 0, s.saves || 0, s.defensive_contribution || 0, s.goals_conceded || 0]);
   }
 });
 
@@ -100,7 +101,7 @@ const players = boot.elements.map((e) => ({
   own: Number(e.selected_by_percent) || 0, form: Number(e.form) || 0, pts: e.total_points,
   min: e.minutes, starts: e.starts, g: e.goals_scored, a: e.assists,
   xg: r2(e.expected_goals), xa: r2(e.expected_assists), xgi: r2(e.expected_goal_involvements), xgc: r2(e.expected_goals_conceded),
-  bonus: e.bonus, cs: e.clean_sheets, status: e.status,
+  bonus: e.bonus, cs: e.clean_sheets, saves: e.saves, dc: e.defensive_contribution, gc: e.goals_conceded, status: e.status,
   chance: e.chance_of_playing_next_round, news: e.news || '',
   pen: e.penalties_order || 0, cor: e.corners_and_indirect_freekicks_order || 0, fk: e.direct_freekicks_order || 0,
   pcg: (e.cost_change_event || 0) / 10, tin: e.transfers_in_event, tout: e.transfers_out_event,

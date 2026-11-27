@@ -21,7 +21,13 @@
     shrinkMatches: 3,    // pseudo-matches pulling team ratings toward league average
     shrinkMinutes: 270,  // pseudo-minutes pulling player rates toward position average
     swapThreshold: 1.5,  // "if it ain't broke": minimum score gain needed before a swap is suggested
-    weights: { xgi: 0.35, fixtures: 0.25, value: 0.15, regress: 0.15, security: 0.10 },
+    // score weights per position (GK, DEF, MID, FWD): expected points, fixtures, value, due-for-returns, minutes security
+    wpos: {
+      1: { xpts: 0.30, fixtures: 0.30, value: 0.10, regress: 0.10, security: 0.20 },
+      2: { xpts: 0.35, fixtures: 0.25, value: 0.15, regress: 0.10, security: 0.15 },
+      3: { xpts: 0.35, fixtures: 0.25, value: 0.15, regress: 0.15, security: 0.10 },
+      4: { xpts: 0.35, fixtures: 0.25, value: 0.15, regress: 0.15, security: 0.10 },
+    },
   };
 
   const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
@@ -32,7 +38,8 @@
 
   function build(data, userOpts) {
     const opts = Object.assign({}, DEFAULTS, userOpts || {});
-    opts.weights = Object.assign({}, DEFAULTS.weights, (userOpts && userOpts.weights) || {});
+    opts.wpos = {};
+    [1, 2, 3, 4].forEach((k) => { opts.wpos[k] = Object.assign({}, DEFAULTS.wpos[k], ((userOpts && userOpts.wpos) || {})[k] || {}); });
     const curGw = data.meta.gw;
     const me = data.meta.me;
 
@@ -42,7 +49,8 @@
     // ---------- per-gameweek rows
     const rows = {};
     Object.keys(data.gw).forEach((id) => {
-      rows[id] = data.gw[id].map((r) => ({ gw: r[0], min: r[1], pts: r[2], g: r[3], a: r[4], xg: r[5], xa: r[6], xgc: r[7], bonus: r[8], starts: r[9] }));
+      rows[id] = data.gw[id].map((r) => ({ gw: r[0], min: r[1], pts: r[2], g: r[3], a: r[4], xg: r[5], xa: r[6], xgc: r[7], bonus: r[8], starts: r[9],
+        cs: r[10] || 0, saves: r[11] || 0, dc: r[12] || 0, gc: r[13] || 0 }));
     });
 
     // ---------- fixtures & team-level xG
@@ -129,68 +137,105 @@
       };
     });
 
-    // ---------- player metrics
-    const finishedByTeamGw = nMatches;
+    // ---------- player metrics: position-aware expected points per 90 (xPts/90)
+    // GK  : appearance + clean-sheet probability + saves - goals conceded
+    // DEF : GK terms + xG/xA + defensive-contribution points
+    // MID : appearance + 1pt clean-sheet probability + xG/xA + defensive contribution
+    // FWD : appearance + xG/xA (+ defensive contribution, rare)
+    // Bonus points, cards and penalty events are not modelled.
+    const DC_THR = { 2: 10, 3: 12, 4: 12 }; // actions per match for the 2 defensive-contribution points (GKs ineligible)
+    const sumRows = (rs, pos) => {
+      const o = { min: 0, xg: 0, xa: 0, xgc: 0, saves: 0, hits: 0 };
+      rs.forEach((r) => {
+        o.min += r.min; o.xg += r.xg; o.xa += r.xa; o.xgc += r.xgc; o.saves += r.saves;
+        if (DC_THR[pos]) o.hits += Math.min(Math.max(1, Math.round(r.min / 90)), Math.floor(r.dc / DC_THR[pos]));
+      });
+      return o;
+    };
     const posAvg = {};
     [1, 2, 3, 4].forEach((pos) => {
-      const ps = Object.values(P).filter((p) => p.pos === pos && p.min >= 450);
-      posAvg[pos] = ps.length ? sum(ps.map((p) => p.xg + p.xa)) / sum(ps.map((p) => p.min)) * 90 : 0.05;
+      const tot = { min: 0, xg: 0, xa: 0, xgc: 0, saves: 0, hits: 0 };
+      Object.values(P).filter((p) => p.pos === pos && p.min >= 450).forEach((p) => {
+        const s = sumRows(rows[p.id] || [], pos);
+        Object.keys(tot).forEach((k) => { tot[k] += s[k]; });
+      });
+      const m = tot.min;
+      posAvg[pos] = m ? { xg: tot.xg / m * 90, xa: tot.xa / m * 90, xgc: tot.xgc / m * 90, saves: tot.saves / m * 90, hits: tot.hits / m * 90 }
+        : { xg: 0.05, xa: 0.05, xgc: 1.3, saves: pos === 1 ? 2.5 : 0, hits: 0.2 };
     });
+    // per-90 component rates, optionally shrunk toward the position average (small samples)
+    const comps = (s, pos, doShrink) => {
+      const k = doShrink ? opts.shrinkMinutes : 0, pa = posAvg[pos];
+      const r = (v, prior) => (s.min + k > 0 ? (v + prior * k / 90) / (s.min + k) * 90 : prior);
+      return { xg: r(s.xg, pa.xg), xa: r(s.xa, pa.xa), xgc: r(s.xgc, pa.xgc), saves: r(s.saves, pa.saves), hits: r(s.hits, pa.hits) };
+    };
+    const xpts = (c, pos) => {
+      const cs = Math.exp(-c.xgc); // chance of a clean sheet from expected goals conceded
+      if (pos === 1) return 2 - c.xgc / 2 + 4 * cs + c.saves / 3;
+      if (pos === 2) return 2 - c.xgc / 2 + 4 * cs + 6 * c.xg + 3 * c.xa + 2 * c.hits;
+      if (pos === 3) return 2 + cs + 5 * c.xg + 3 * c.xa + 2 * c.hits;
+      return 2 + 4 * c.xg + 3 * c.xa + 2 * c.hits;
+    };
+    const blend = (x, y) => (1 - opts.recentWeight) * x + opts.recentWeight * y;
 
     Object.values(P).forEach((p) => {
       const rs = rows[p.id] || [];
-      const rate = (xgi, min) => ((xgi + posAvg[p.pos] * opts.shrinkMinutes / 90) / (min + opts.shrinkMinutes)) * 90;
-      const seasonXgi = p.xg + p.xa;
-      p.xgi90 = rate(seasonXgi, p.min);
+      const seas = sumRows(rs, p.pos);
+      seas.min = p.min || seas.min; seas.xg = p.xg; seas.xa = p.xa; seas.xgc = p.xgc;
+      if (p.saves !== undefined && p.saves !== null) seas.saves = p.saves;
+      const cS = comps(seas, p.pos, true);
       const rec = rs.filter((r) => r.gw > curGw - opts.recent);
-      const recMin = sum(rec.map((r) => r.min));
-      p.recMin = recMin;
-      p.recXgi = sum(rec.map((r) => r.xg + r.xa));
-      p.recPts = sum(rec.map((r) => r.pts));
-      p.recXgi90 = recMin ? rate(p.recXgi, recMin) : null;
-      p.xgi90b = recMin ? (1 - opts.recentWeight) * p.xgi90 + opts.recentWeight * p.recXgi90 : p.xgi90;
-      p.rawXgi90 = p.min ? seasonXgi / p.min * 90 : 0;
+      const recS = sumRows(rec, p.pos);
+      const cR = recS.min > 0 ? comps(recS, p.pos, true) : cS;
+      const cB = { xg: blend(cS.xg, cR.xg), xa: blend(cS.xa, cR.xa), xgc: blend(cS.xgc, cR.xgc), saves: blend(cS.saves, cR.saves), hits: blend(cS.hits, cR.hits) };
+      p.comp = cB;
+      p.xpts90 = xpts(cS, p.pos);
+      p.xpts90b = xpts(cB, p.pos);
+      p.xgi90 = cS.xg + cS.xa;
+      p.xgi90b = cB.xg + cB.xa;
+      p.xgc90b = cB.xgc; p.saves90b = cB.saves; p.dc90b = cB.hits;   // dc90b = defensive-contribution hits per 90
+      p.csProb = Math.exp(-cB.xgc);
+      p.recMin = recS.min; p.recXgi = recS.xg + recS.xa; p.recPts = sum(rec.map((r) => r.pts));
       p.pts90 = p.min ? p.pts / p.min * 90 : 0;
-      p.xAttPts = p.xg * GOAL_PTS[p.pos] + p.xa * 3;
-      p.attPts = p.g * GOAL_PTS[p.pos] + p.a * 3;
-      p.delta = p.attPts - p.xAttPts; // + means scoring above underlying numbers (regression risk), - means due
-      p.deltaGA = (p.g + p.a) - seasonXgi;
+      // luck: points actually scored (excluding bonus) minus the points the underlying numbers imply, over the season
+      const raw = comps(seas, p.pos, false);
+      p.xptsRaw90 = xpts(raw, p.pos);
+      p.actual90 = p.min ? (p.pts - p.bonus) / p.min * 90 : 0;
+      p.delta = (p.actual90 - p.xptsRaw90) * p.min / 90;   // + = over-performing (regression risk), - = due
+      p.deltaGA = (p.g + p.a) - (p.xg + p.xa);
       // minutes security: share of available minutes over the last 3 gameweeks
       let avail = 0, played = 0;
       for (let g = curGw - 2; g <= curGw; g++) {
-        const n = (finishedByTeamGw[p.team] || {})[g] || 0;
+        const n = (nMatches[p.team] || {})[g] || 0;
         avail += n * 90;
         played += sum(rs.filter((r) => r.gw === g).map((r) => r.min));
       }
       p.security = avail ? clamp(played / avail, 0, 1) : (p.min ? 0.8 : 0);
-      const flagged = p.status !== 'a' || (p.chance !== null && p.chance !== undefined && p.chance < 100);
-      p.flagged = flagged;
+      p.flagged = p.status !== 'a' || (p.chance !== null && p.chance !== undefined && p.chance < 100);
       p.availPenalty = p.status === 'a' && (p.chance === null || p.chance === undefined || p.chance >= 100) ? 0
         : (p.status === 'i' || p.status === 's' || p.status === 'u' || p.status === 'n' || (p.chance !== null && p.chance <= 25)) ? 1.5
         : (p.chance !== null && p.chance !== undefined && p.chance <= 50) ? 0.9 : 0.4;
-      const run = teamRun[p.team];
-      const mix = FIX_MIX[p.pos];
+      const run = teamRun[p.team], mix = FIX_MIX[p.pos];
       p.fixEase = mix[0] * run.attEase + mix[1] * run.defEase;
-      p.value = p.price ? p.xgi90b / p.price : 0;
+      p.value = p.price ? p.xpts90b / p.price : 0;
       p.pctOwned = p.own;
       p.eligible = p.min >= opts.minMinutes;
     });
 
-    // z-scores within position over eligible players
+    // z-scores within position over eligible players, using that position's own weights
     [1, 2, 3, 4].forEach((pos) => {
       const ps = Object.values(P).filter((p) => p.pos === pos && p.eligible);
       if (ps.length < 3) { Object.values(P).filter((p) => p.pos === pos).forEach((p) => { p.score = null; p.parts = null; }); return; }
-      const zx = zfn(ps.map((p) => p.xgi90b)), zf = zfn(ps.map((p) => p.fixEase)), zv = zfn(ps.map((p) => p.value)),
+      const zx = zfn(ps.map((p) => p.xpts90b)), zf = zfn(ps.map((p) => p.fixEase)), zv = zfn(ps.map((p) => p.value)),
         zr = zfn(ps.map((p) => p.delta)), zs = zfn(ps.map((p) => p.security));
+      const w = opts.wpos[pos], wsum = sum(Object.values(w)) || 1;
       Object.values(P).filter((p) => p.pos === pos).forEach((p) => {
         if (!p.eligible) { p.score = null; p.parts = null; return; }
-        const w = opts.weights;
-        p.parts = { xgi: w.xgi * zx(p.xgi90b), fixtures: w.fixtures * zf(p.fixEase), value: w.value * zv(p.value),
+        p.parts = { xpts: w.xpts * zx(p.xpts90b), fixtures: w.fixtures * zf(p.fixEase), value: w.value * zv(p.value),
           regress: w.regress * -zr(p.delta), security: w.security * zs(p.security) };
-        const wsum = sum(Object.values(w)) || 1;
         p.score = (sum(Object.values(p.parts)) / wsum) * 3 - p.availPenalty; // x3 so a typical "good" player sits around +1
       });
-      const sc = ps.map((p) => p.score).sort((a, b) => a - b);
+      const sc = ps.map((p) => p.score).sort((x, y) => x - y);
       ps.forEach((p) => { p.pct = sc.filter((x) => x < p.score).length / Math.max(1, sc.length - 1); });
     });
 
@@ -215,14 +260,14 @@
       if (!sq) return o;
       const picks = sq.picks.map((k) => ({ id: k[0], slot: k[1], mult: k[2], cap: !!k[3], vice: !!k[4], p: P[k[0]] }));
       const xi = picks.filter((k) => k.slot <= 11), bench = picks.filter((k) => k.slot > 11);
-      const outfield = xi.filter((k) => k.p.pos !== 1);
       const clubCount = {};
       picks.forEach((k) => { clubCount[k.p.team] = (clubCount[k.p.team] || 0) + 1; });
       const topClub = Object.keys(clubCount).sort((a, b) => clubCount[b] - clubCount[a])[0];
       Object.assign(o, {
         picks, xi, bench, chip: sq.chip, val: sq.val, bank: sq.bank, transfers: sq.tr, cost: sq.cost,
         captain: (picks.find((k) => k.cap) || {}).p,
-        m_attack: sum(outfield.map((k) => k.p.xgi90b * k.p.security)),
+        m_attack: sum(xi.filter((k) => k.p.pos >= 3).map((k) => k.p.xpts90b * k.p.security)),
+        m_defence: sum(xi.filter((k) => k.p.pos <= 2).map((k) => k.p.xpts90b * k.p.security)),
         m_fixtures: mean(xi.map((k) => k.p.fixEase)),
         m_risk: xi.filter((k) => k.p.flagged).length + xi.filter((k) => k.p.security < 0.6).length * 0.5,
         m_regress: sum(xi.map((k) => Math.max(0, k.p.delta))),
@@ -236,13 +281,15 @@
       const sorted = withSquad.slice().sort((a, b) => (higherBetter ? b[key] - a[key] : a[key] - b[key]));
       sorted.forEach((m, i) => { m['r_' + key] = i + 1; });
     };
-    rankOf('m_attack', true); rankOf('m_fixtures', true); rankOf('m_risk', false); rankOf('m_regress', false); rankOf('m_score', true);
+    rankOf('m_attack', true); rankOf('m_defence', true); rankOf('m_fixtures', true); rankOf('m_risk', false); rankOf('m_regress', false); rankOf('m_score', true);
     const nM = withSquad.length;
     withSquad.forEach((m) => {
       const s = [], w = [];
       const add = (list, txt) => list.push(txt);
-      if (m.r_m_attack <= 3) add(s, `Attacking output #${m.r_m_attack} of ${nM} (xGI/90, minutes-adjusted)`);
-      if (m.r_m_attack > nM - 3) add(w, `Attacking output only #${m.r_m_attack} of ${nM}`);
+      if (m.r_m_attack <= 3) add(s, `Midfield/forward output #${m.r_m_attack} of ${nM} (expected points/90, minutes-adjusted)`);
+      if (m.r_m_attack > nM - 3) add(w, `Midfield/forward output only #${m.r_m_attack} of ${nM}`);
+      if (m.r_m_defence <= 3) add(s, `Goalkeeper/defence unit #${m.r_m_defence} of ${nM} on clean-sheet and defensive-contribution numbers`);
+      if (m.r_m_defence > nM - 3) add(w, `Goalkeeper/defence unit only #${m.r_m_defence} of ${nM}`);
       if (m.r_m_fixtures <= 3) add(s, `Kind fixtures ahead for their XI (#${m.r_m_fixtures} of ${nM})`);
       if (m.r_m_fixtures > nM - 3) add(w, `Tough fixtures ahead for their XI (#${m.r_m_fixtures} of ${nM})`);
       if (m.r_m_risk > nM - 3 && m.m_risk >= 1) add(w, `${m.xi.filter((k) => k.p.flagged).length} flagged and ${m.xi.filter((k) => k.p.security < 0.6).length} rotation-prone starters`);
@@ -299,10 +346,8 @@
 
     function cheaperAlternatives(id) {
       const p = P[id];
-      // GK/DEF output is mostly clean sheets, which xGI doesn't capture, so compare on the overall score instead
-      const similar = (c) => (p.pos <= 2 ? (c.score !== null && p.score !== null && c.score >= p.score - 0.3) : c.xgi90b >= p.xgi90b * 0.9);
-      return Object.values(P).filter((c) => c.pos === p.pos && c.id !== p.id && c.price <= p.price - 0.5 && c.eligible && c.status === 'a' && similar(c))
-        .sort((a, b) => (p.pos <= 2 ? b.score - a.score : b.xgi90b - a.xgi90b)).slice(0, 5);
+      return Object.values(P).filter((c) => c.pos === p.pos && c.id !== p.id && c.price <= p.price - 0.5 && c.eligible && c.status === 'a' &&
+        c.xpts90b >= p.xpts90b * 0.92 && c.security >= 0.6).sort((x, y) => y.xpts90b - x.xpts90b).slice(0, 5);
     }
 
     return {

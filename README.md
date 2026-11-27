@@ -7,7 +7,7 @@ and fixture difficulty built from real xG rather than the official FDR.
 ## How it works
 - `scripts/fetch_data.mjs` (Node 20, no packages) pulls bootstrap data, per-gameweek xG, fixtures, your mini league and every manager's squad, and writes `data/latest.json`.
 - `.github/workflows/refresh.yml` runs that every 3 hours (and on demand) and commits the file only when something changed.
-- `analysis.js` does all the maths in your browser, so the sliders in **Settings** (fixture horizon, form window, score weights, swap threshold) update everything instantly.
+- `analysis.js` does all the maths in your browser, so the sliders in **Settings** (fixture horizon, form window, score weights per position, swap threshold) update everything instantly.
 - `app.js` + `styles.css` + `index.html` are the interface. Click any manager, player or team to drill down.
 
 ## One-time setup
@@ -22,7 +22,15 @@ Edit `config.json`: `league_id` (the number in the mini-league URL), `entry_id` 
 Nothing else is league-specific. For a new season, the same code works once the FPL API resets.
 
 ## What the numbers mean
-- **xGI/90**: xG + xA per 90 minutes, blended season/recent and pulled toward the position average when minutes are few.
+- **xPts/90**: expected FPL points per 90, built per position from underlying numbers, blended season/recent and pulled toward the position average when minutes are few. This is the main quality measure, not xGI.
+  - GK: 2 − xGC/2 + 4·e^(−xGC) + saves/3 (clean sheets and saves drive it)
+  - DEF: 2 − xGC/2 + 4·e^(−xGC) + 6·xG + 3·xA + 2·DC (clean sheets first, attacking threat as a bonus)
+  - MID: 2 + e^(−xGC) + 5·xG + 3·xA + 2·DC
+  - FWD: 2 + 4·xG + 3·xA + 2·DC
+  - xGC = expected goals conceded while on the pitch; DC = chance of a defensive-contribution bonus in a match (10+ for defenders, 12+ for MID/FWD, goalkeepers not eligible). Bonus points, cards and penalties are not modelled.
+- **Score weights are set per position** (Settings → choose GK/DEF/MID/FWD): expected points, fixtures, value, due-for-returns and minutes security. Defaults lean on fixtures and security more for goalkeepers.
+- **Points vs expected**: season points (excluding bonus) minus what the underlying numbers predicted. Positive = running hot, negative = due.
+- **xGI/90**: xG + xA per 90, still shown as the attacking-threat number.
 - **Pts vs xPts**: attacking points actually scored minus those expected from xG/xA. Strongly positive = running hot (regression risk); strongly negative = due.
 - **Model difficulty** (1 easy to 5 hard): from what the opponent concedes (attack view) or creates (defence view), using home/away splits and recent form, shrunk toward the league average early in the season. Compare it with the official FDR on the **Fixtures** tab.
 - **Opportunity score**: weighted mix of underlying output, fixture ease, value per £m, due-for-returns, and minutes security, minus availability worries. Weights are adjustable.

@@ -49,3 +49,4 @@ table.fx-t{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums
 .fx-err{border:1px solid var(--bad);color:var(--bad);border-radius:var(--radius);padding:1rem}
 ul.fx-ul{margin:.2rem 0 .4rem;padding-left:1.1rem}ul.fx-ul li{margin:.15rem 0}
 @media(max-width:640px){.fx h1{font-size:1.5rem}.fx-t th,.fx-t td{padding:.28rem .4rem}}
+.fx-btn.on{background:var(--fg);color:var(--panel)}
