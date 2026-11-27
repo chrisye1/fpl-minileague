@@ -282,7 +282,7 @@ Question: what are this squad's biggest strengths/weaknesses and how should I po
       const inner = state.drill.type === 'player' ? drawerPlayer(M.P[state.drill.id]) : drawerTeam(M.teamById[state.drill.id]);
       drawer = `<div class="fx-over" data-act="close"></div><aside class="fx-draw">${inner}</aside>`;
     }
-    $app.innerHTML = `<div class="fx-top"><div><h1>${esc(m.title || 'FPL Edge')}</h1><p class="fx-sub">${esc(m.league.name)} · gameweek ${m.gw} · next fixtures GW${M.nextGw}</p><p class="fx-note">Data updated ${new Date(m.updated).toLocaleString()} · xG from the official FPL feed · difficulty and scores are model estimates, treat them as a second opinion, not gospel.</p></div></div>
+    $app.innerHTML = `<div class="fx-top"><div><h1>${esc(m.title || 'FPL Edge')}</h1><p class="fx-sub">${esc(m.league.name)} · gameweek ${m.gw} · next fixtures GW${M.nextGw}</p><p class="fx-note">Data updated ${new Date(m.updated).toLocaleString()} · xG from the official FPL feed · difficulty and scores are model estimates, treat them as a second opinion, not gospel.</p>${m.leagueStale ? '<p class="fx-note fx-bad">Rival and league data is from an earlier refresh: the FPL league service was unavailable on the latest run.</p>' : ''}</div></div>
       <div class="fx-tabs" role="tablist">${TABS.map((t) => `<button class="fx-tab" role="tab" aria-selected="${state.tab === t[0]}" data-act="tab" data-id="${t[0]}">${t[1]}</button>`).join('')}</div>
       ${views[state.tab]()}${settingsHtml()}${drawer}`;
     const q = document.getElementById('q');
