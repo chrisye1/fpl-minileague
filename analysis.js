@@ -316,7 +316,7 @@
         const cands = Object.values(P).filter((c) => c.pos === p.pos && !c.mine && c.score !== null && c.price <= budget + 1e-9 &&
           (c.status === 'a' || (c.chance !== null && c.chance >= 75)) &&
           ((clubs[c.team] || 0) - (c.team === p.team ? 1 : 0)) < 3)
-          .sort((x, y) => y.score - x.score).slice(0, 3);
+          .sort((x, y) => y.score - x.score).slice(0, 5);
         const best = cands[0];
         const mineScore = p.score === null ? -1 : p.score;
         const gain = best ? best.score - mineScore : 0;

@@ -33,6 +33,11 @@
     return `<div class="fx-scroll" style="${o.maxH ? 'max-height:' + o.maxH : ''}"><table class="fx-t"><thead><tr>${cols.map((c) => `<th class="${c.l ? 'l' : ''} ${c.k === s.k ? 'on' : ''}" data-act="sort" data-table="${id}" data-k="${c.k}" data-d="${c.k === s.k ? -s.d : (c.l ? 1 : -1)}" title="${esc(c.tip || '')}">${c.h}${c.k === s.k ? (s.d < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead><tbody>${lim.map((r) => `<tr class="${o.row ? 'click' : ''} ${o.cls ? o.cls(r) : ''}" ${o.row ? `data-act="${o.row.act}" data-id="${o.row.id(r)}"` : ''}>${cols.map((c) => `<td class="${c.l ? 'l' : ''}">${c.r(r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
 
+  // top N affordable alternatives, comma separated, each with price and score gain vs the current player
+  function altList(s) {
+    const n = M.opts.altCount || 4, mine = s.p.score === null ? -1 : s.p.score;
+    return s.cands.slice(0, n).map((c) => `${pl(c)} <span class="fx-mut">£${f1(c.price)}m</span> <span class="fx-good">${sgn(c.score - mine)}</span>`).join(', ');
+  }
   function keyNums(p) {
     if (p.pos === 1) return `xGC ${f2(p.xgc90b)} · CS ${Math.round(p.csProb * 100)}% · saves ${f1(p.saves90b)}`;
     if (p.pos === 2) return `xGC ${f2(p.xgc90b)} · CS ${Math.round(p.csProb * 100)}% · xGI ${f2(p.xgi90b)} · DC ${f2(p.dc90b)}`;
@@ -115,7 +120,7 @@
       <div class="fx-card"><h2>Rival watch</h2><p class="fx-note">Rivals whose XI looks strongest on the numbers right now (not just current points).</p>
         ${rivalsSorted.slice(0, 4).map((m) => `<p><a class="fx-link" data-act="manager" data-id="${m.e}"><b>${esc(m.mgr)}</b></a> <span class="fx-mut">#${m.rank}, ${m.tot} pts</span><br>${m.strengths.slice(0, 2).map((s) => `<span class="fx-tag g">${esc(s)}</span>`).join('')}${m.weaknesses.slice(0, 1).map((s) => `<span class="fx-tag b">${esc(s)}</span>`).join('')}</p>`).join('') || '<p class="fx-note">No squad data yet.</p>'}</div>
       <div class="fx-card"><h2>My squad: what needs attention</h2><p class="fx-note">Only players that are flagged or clearly underperforming the field. Anything else is a hold.</p>
-        ${consider.length || flaggedXI.length ? '<ul class="fx-ul">' + M.swaps.filter((s) => s.verdict !== 'Hold' && s.verdict !== 'Not enough data' && s.verdict !== 'Bench (not scored)').map((s) => `<li>${pl(s.p, flag(s.p))}: ${esc(s.verdict)}${s.cands[0] ? ` → ${pl(s.cands[0])} (${sgn(s.gain)} score, £${f1(s.cands[0].price)}m)` : ''}</li>`).join('') + '</ul>' : '<p>Nothing is broken. Hold.</p>'}</div></div>`;
+        ${consider.length || flaggedXI.length ? '<ul class="fx-ul">' + M.swaps.filter((s) => s.verdict !== 'Hold' && s.verdict !== 'Not enough data' && s.verdict !== 'Bench (not scored)').map((s) => `<li>${pl(s.p, flag(s.p))}: ${esc(s.verdict)}${s.cands[0] ? ` → ${altList(s)}` : ''}</li>`).join('') + '</ul>' : '<p>Nothing is broken. Hold.</p>'}</div></div>`;
   }
   function fxList(a) {
     if (!a.length) return '<p class="fx-note">None in this window.</p>';
@@ -161,7 +166,7 @@
       { k: 'score', h: 'Score', v: (s) => s.p.score, r: (s) => (s.p.score == null ? '–' : sgn(s.p.score)) },
       { k: 'pct', h: 'Rank in pos', tip: 'Percentile among scored players in the same position', v: (s) => s.p.pct, r: (s) => (s.p.pct == null ? '–' : Math.round(s.p.pct * 100) + '%') },
       { k: 'verdict', h: 'Verdict', l: 1, v: (s) => s.verdict, r: (s) => `<span class="${/^Hold/.test(s.verdict) ? 'fx-mut' : /Swap|Consider/.test(s.verdict) ? 'fx-bad' : ''}">${esc(s.verdict)}</span>` },
-      { k: 'alt', h: 'Best alternative', l: 1, v: (s) => (s.cands[0] ? s.gain : -99), r: (s) => (s.cands[0] && /Swap|Consider|Watch/.test(s.verdict) ? `${pl(s.cands[0])} £${f1(s.cands[0].price)}m <span class="fx-good">${sgn(s.gain)}</span>` : '<span class="fx-mut">–</span>') },
+      { k: 'alt', h: 'Alternatives (best first)', l: 1, v: (s) => (s.cands[0] ? s.gain : -99), r: (s) => (s.cands[0] && /Swap|Consider|Watch/.test(s.verdict) ? altList(s) : '<span class="fx-mut">–</span>') },
     ];
     const exp = M.clubExposure.filter((c) => c.rivalAvg >= 1.2 && c.mine === 0).slice(0, 6);
     return `<div class="fx-card"><button class="fx-btn fx-x" data-act="copy" data-what="manager" data-id="${my.e}">Copy for Claude</button><h2>My squad: hold or fix?</h2>
@@ -209,6 +214,36 @@
       <div class="fx-scroll"><table class="fx-t fx-heat"><thead><tr><th class="l">Team</th>${head}<th title="Attacking fixture ease over horizon (higher = easier)">Att ease</th><th title="Defensive fixture ease over horizon">Def ease</th><th title="Official FDR ease over horizon">Official</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
   }
 
+  function viewGuide() {
+    const dl = (rows) => '<dl class="fx-gl">' + rows.map((r) => `<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('') + '</dl>';
+    return `<div class="fx-card"><h2>Guide: what the fields mean</h2><p class="fx-note">Hover (desktop) or use this page (phone) for the full definitions. Click any player or club anywhere to drill into the detail.</p>
+      <h3>Player columns</h3>${dl([
+        ['£m', 'Current price in millions (market price, not a manager\'s selling price).'],
+        ['Score', 'Opportunity score: higher = better pick right now. Combines xPts/90, fixtures, value per £, due-for-returns and minutes security, minus availability worries. Compared within the same position. Weights are set per position in Settings.'],
+        ['xPts/90', 'Expected FPL points per 90 minutes from underlying numbers, blended season/recent and pulled toward the position average when minutes are few. GK/DEF: goals conceded, clean sheets, saves. MID/FWD: xG, xA. All: defensive contributions. About 2.5 is poor, 4.5+ is excellent.'],
+        ['Key numbers', 'The underlying stats that matter for that position, per 90. xGC = expected goals conceded while on the pitch, CS = clean-sheet chance per match, xGI = expected goals + assists, DC = defensive-contribution hits (2 pts for 10+ actions as a DEF, 12+ as MID/FWD).'],
+        ['Pts vs xPts', 'Season points (excluding bonus) minus what the numbers predicted. Red/positive = running hot, regression risk. Green/negative = under-delivering, due returns. Near zero = points match the numbers.'],
+        ['Fixtures', 'Ease of his club\'s next N gameweeks (set N in Settings) from my own model, tailored to position (attacking ease for forwards, defensive ease for keepers). Positive = easier than average. Small numbers: +0.4 is good, -0.5 is tough.'],
+        ['Mins %', 'Share of available minutes played in the last 3 gameweeks. 100% = nailed on, under about 85% = rotation risk, 0% = not playing.'],
+        ['Own %', 'Ownership across all FPL managers.'],
+        ['Rivals', 'How many of the other managers in your league own him. A green "mine" tag means you own him too.'],
+        ['Status badges', 'Red % badge = chance of playing (flagged). Orange I/S/U = injured/suspended/unavailable.']])}
+      <h3>My team tab</h3>${dl([
+        ['Verdict', 'Hold = performing at least at the position median and not flagged, so leave him alone. Consider swap / Swap: availability = a clearly better affordable alternative exists. Watch: flagged = injury or rotation news but no better option yet.'],
+        ['Alternatives (best first)', 'Up to N affordable same-position players (N in Settings), ordered by score. Each shows price and the score gain over your current player. Affordable = within your player\'s price plus your bank, and no more than 3 from one club.'],
+        ['Squad exposure', 'Clubs many rivals own heavily that you do not: a coverage gap if that club does well.']])}
+      <h3>Rivals tab</h3>${dl([
+        ['Attack / Defence', 'Rank (1 = best in the league) of the starting XI\'s midfielders and forwards (Attack) or goalkeeper and defenders (Defence), by xPts/90 adjusted for minutes security.'],
+        ['Fixtures / Risk / Regression', 'Rank for upcoming fixture ease, injury and rotation exposure, and reliance on over-performing players.'],
+        ['Shared w/ me', 'How many of the 15 players the two squads have in common.']])}
+      <h3>Fixtures tab</h3>${dl([
+        ['Model att / def difficulty', '1 (easy) to 5 (hard). Att = how hard it is to score against that opponent (from their xG conceded). Def = how likely they are to score (from their xG for). Both blend season, home/away and recent form. Compare with the official FDR, which is a subjective rating.'],
+        ['Ease', 'Average of the above across the horizon, centred on zero. Positive = easy run.']])}
+      <h3>Opportunities tab</h3>${dl([
+        ['Under-leveraged', 'High score with few rivals and low overall ownership: the picks the league is overlooking.'],
+        ['Price vs xPts/90 chart', 'Higher and further left = more output per pound. Large solid dots are owned by one rival or fewer.']])}
+      <h3>Limits</h3><p class="fx-note">xG comes from the official FPL feed. Bonus points, cards and penalties are not modelled. The score is a second opinion built from a model, not a prediction; use judgement on injuries and team news.</p></div>`;
+  }
   function viewPlayers() {
     let list = Object.values(M.P).filter((p) => (state.plPos === 'ALL' || p.posName === state.plPos) && (!state.q || p.name.toLowerCase().includes(state.q.toLowerCase()) || p.teamShort.toLowerCase() === state.q.toLowerCase()) && p.min > 0);
     return `<div class="fx-card"><h2>All players</h2><div class="fx-chips">${['ALL', 'GK', 'DEF', 'MID', 'FWD'].map((x) => `<button class="fx-chip" aria-pressed="${state.plPos === x}" data-act="plPos" data-v="${x}">${x}</button>`).join('')}
@@ -277,7 +312,7 @@ Question: what are this squad's biggest strengths/weaknesses and how should I po
     return `<details class="fx-set" ${state.setOpen ? 'open' : ''}><summary>Settings: horizon, form window, score weights by position</summary><div class="fx-setg">
       ${rng('horizon', 'Fixture horizon (gameweeks)', 1, 12, 1, o.horizon)}${rng('recent', 'Recent-form window (gameweeks)', 2, 10, 1, o.recent)}
       ${rng('recentWeight', 'Weight on recent form vs season', 0, 1, 0.1, o.recentWeight)}${rng('minMinutes', 'Minimum season minutes to be scored', 0, 900, 90, o.minMinutes)}
-      ${rng('swapThreshold', 'Score gain needed to suggest a swap', 0.5, 4, 0.1, o.swapThreshold)}
+      ${rng('swapThreshold', 'Score gain needed to suggest a swap', 0.5, 4, 0.1, o.swapThreshold)}${rng('altCount', 'Alternatives to list per swap', 1, 5, 1, o.altCount || 4)}
       </div>
       <p class="fx-note" style="margin-top:.8rem">Score weights are set per position. Choose a position:</p>
       <p>${[1, 2, 3, 4].map((n) => `<button class="fx-btn ${ps === n ? 'on' : ''}" data-act="wposSel" data-v="${n}">${POSN[n]}</button>`).join(' ')}</p>
@@ -286,16 +321,16 @@ Question: what are this squad's biggest strengths/weaknesses and how should I po
   }
 
   // ---------- render
-  const TABS = [['overview', 'Overview'], ['rivals', 'Rivals'], ['mine', 'My team'], ['opps', 'Opportunities'], ['fixtures', 'Fixtures'], ['players', 'Players']];
+  const TABS = [['overview', 'Overview'], ['rivals', 'Rivals'], ['mine', 'My team'], ['opps', 'Opportunities'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['guide', 'Guide']];
   function render() {
-    const views = { overview: viewOverview, rivals: viewRivals, mine: viewMine, opps: viewOpps, fixtures: viewFixtures, players: viewPlayers };
+    const views = { overview: viewOverview, rivals: viewRivals, mine: viewMine, opps: viewOpps, fixtures: viewFixtures, players: viewPlayers, guide: viewGuide };
     const m = data.meta;
     let drawer = '';
     if (state.drill) {
       const inner = state.drill.type === 'player' ? drawerPlayer(M.P[state.drill.id]) : drawerTeam(M.teamById[state.drill.id]);
       drawer = `<div class="fx-over" data-act="close"></div><aside class="fx-draw">${inner}</aside>`;
     }
-    $app.innerHTML = `<div class="fx-top"><div><h1>${esc(m.title || 'FPL Edge')}</h1><p class="fx-sub">${esc(m.league.name)} · gameweek ${m.gw} · next fixtures GW${M.nextGw}</p><p class="fx-note"><label>Viewing as: <select data-act="pickMe">${M.managers.slice().sort((a, b) => a.rank - b.rank).map((x) => `<option value="${x.e}" ${x.me ? 'selected' : ''}>#${x.rank} ${esc(x.mgr)} (${esc(x.team)})</option>`).join('')}</select></label> Pick your own team to get your own view: swaps, gaps and rival comparisons all switch to you (saved in this browser).</p><p class="fx-note">Data updated ${new Date(m.updated).toLocaleString()} · xG from the official FPL feed · difficulty and scores are model estimates, treat them as a second opinion, not gospel.</p>${m.leagueStale ? '<p class="fx-note fx-bad">Rival and league data is from an earlier refresh: the FPL league service was unavailable on the latest run.</p>' : ''}</div></div>
+    $app.innerHTML = `<div class="fx-top"><div><h1>${esc(m.title || 'FPL Edge')}</h1><p class="fx-sub">${esc(m.league.name)} · gameweek ${m.gw} · next fixtures GW${M.nextGw}</p><p class="fx-note"><label>Viewing as: <select data-act="pickMe">${M.managers.slice().sort((a, b) => a.rank - b.rank).map((x) => `<option value="${x.e}" ${x.me ? 'selected' : ''}>#${x.rank} ${esc(x.mgr)} (${esc(x.team)})</option>`).join('')}</select></label> Pick your own team to get your own view: swaps, gaps and rival comparisons all switch to you (saved in this browser). Unsure what a column means? See the <a class="fx-link" data-act="tab" data-id="guide">Guide</a>.</p><p class="fx-note">Data updated ${new Date(m.updated).toLocaleString()} · xG from the official FPL feed · difficulty and scores are model estimates, treat them as a second opinion, not gospel.</p>${m.leagueStale ? '<p class="fx-note fx-bad">Rival and league data is from an earlier refresh: the FPL league service was unavailable on the latest run.</p>' : ''}</div></div>
       <div class="fx-tabs" role="tablist">${TABS.map((t) => `<button class="fx-tab" role="tab" aria-selected="${state.tab === t[0]}" data-act="tab" data-id="${t[0]}">${t[1]}</button>`).join('')}</div>
       ${views[state.tab]()}${settingsHtml()}${drawer}`;
     const q = document.getElementById('q');
