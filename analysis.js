@@ -20,6 +20,8 @@
     minMinutes: 270,     // season minutes needed to be scored
     shrinkMatches: 3,    // pseudo-matches pulling team ratings toward league average
     shrinkMinutes: 270,  // pseudo-minutes pulling player rates toward position average
+    minSecurity: 0.7,    // recommendations only include players who played at least this share of available minutes over the last 3 GWs
+    minSeasonShare: 0.4, // ...and at least this share of all possible season minutes
     templateWeight: 1.5, // raises the swap bar for players many rivals own (swapping away from the template is a gamble)
     swapThreshold: 1.5,  // "if it ain't broke": minimum score gain needed before a swap is suggested
     // score weights per position (GK, DEF, MID, FWD): expected points, fixtures, value, due-for-returns, minutes security
@@ -198,6 +200,7 @@
       p.csProb = Math.exp(-cB.xgc);
       p.recMin = recS.min; p.recXgi = recS.xg + recS.xa; p.recPts = sum(rec.map((r) => r.pts));
       p.pts90 = p.min ? p.pts / p.min * 90 : 0;
+      p.seasonShare = curGw ? Math.min(1, (p.min || 0) / (curGw * 90)) : 0;
       // luck: points actually scored (excluding bonus) minus the points the underlying numbers imply, over the season
       const raw = comps(seas, p.pos, false);
       p.xptsRaw90 = xpts(raw, p.pos);
@@ -315,6 +318,7 @@
       m.unique = m.picks.filter((k) => !mySet.has(k.id));
     });
 
+    const reliable = (c) => c.security >= opts.minSecurity && c.seasonShare >= opts.minSeasonShare;
     // ---------- my team: verdicts + swap suggestions
     const myM = managers.find((m) => m.me);
     const swaps = [];
@@ -327,7 +331,7 @@
         // starters can use the bank; bench players are only compared with similarly priced players (no spending the bank on the bench)
         const budget = inXI ? p.price + myM.bank : p.price + 0.5;
         const cands = Object.values(P).filter((c) => c.pos === p.pos && !c.mine && c.score !== null && c.price <= budget + 1e-9 &&
-          (c.status === 'a' || (c.chance !== null && c.chance >= 75)) &&
+          (c.status === 'a' || (c.chance !== null && c.chance >= 75)) && reliable(c) &&
           ((clubs[c.team] || 0) - (c.team === p.team ? 1 : 0)) < 3)
           .sort((x, y) => y.score - x.score).slice(0, 5);
         const best = cands[0];
@@ -365,12 +369,13 @@
     }).sort((a, b) => (b.rivalAvg - b.mine) - (a.rivalAvg - a.mine));
 
     // ---------- opportunities
-    const opportunities = Object.values(P).filter((p) => p.score !== null).sort((a, b) => b.score - a.score);
+    Object.values(P).forEach((p) => { p.reliable = reliable(p); });
+    const opportunities = Object.values(P).filter((p) => p.score !== null && p.reliable).sort((a, b) => b.score - a.score);
 
     function cheaperAlternatives(id) {
       const p = P[id];
       return Object.values(P).filter((c) => c.pos === p.pos && c.id !== p.id && c.price <= p.price - 0.5 && c.eligible && c.status === 'a' &&
-        c.xpts90b >= p.xpts90b * 0.92 && c.security >= 0.6).sort((x, y) => y.xpts90b - x.xpts90b).slice(0, 5);
+        c.xpts90b >= p.xpts90b * 0.92 && reliable(c)).sort((x, y) => y.xpts90b - x.xpts90b).slice(0, 5);
     }
 
     return {

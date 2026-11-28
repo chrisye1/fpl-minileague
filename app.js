@@ -40,7 +40,10 @@
   }
   const CLUB = { ARS: '#EF0107', AVL: '#670E36', BOU: '#DA291C', BRE: '#E30613', BHA: '#0057B8', CHE: '#034694', COV: '#59CBE8', CRY: '#1B458F', EVE: '#003399', FUL: '#444444', HUL: '#F5A12D', IPS: '#3A64A3', LEE: '#E5B800', LIV: '#C8102E', MCI: '#6CABDD', MUN: '#DA291C', NEW: '#333333', NFO: '#DD0000', TOT: '#132257', SUN: '#EB172B', BUR: '#6C1D45', WHU: '#7A263A', WOL: '#FDB913', LEI: '#003090' };
   const clubColor = (t) => CLUB[t.short] || '#888888';
-  const badge = (t) => (t && t.code ? `<img class="fx-badge" alt="" src="https://resources.premierleague.com/premierleague/badges/70/t${t.code}.png" onerror="this.remove()">` : '');
+  // badge: tries several official badge URLs in turn, then falls back to a coloured circle with the club code
+  const BADGE = ['https://resources.premierleague.com/premierleague/badges/70/t{c}.png', 'https://resources.premierleague.com/premierleague25/badges/t{c}.png', 'https://resources.premierleague.com/premierleague25/badges-alt/{c}.svg', 'https://resources.premierleague.com/premierleague/badges/t{c}.svg'];
+  window.__badgeNext = (img) => { const i = +img.dataset.i + 1, c = img.dataset.c; if (i < BADGE.length) { img.dataset.i = i; img.src = BADGE[i].replace('{c}', c); } else { const d = document.createElement('span'); d.className = 'fx-badge fx-badge-fb'; d.style.background = img.dataset.col; d.textContent = img.dataset.s; img.replaceWith(d); } };
+  const badge = (t) => (t ? (t.code != null ? `<img class="fx-badge" alt="" data-i="0" data-c="${t.code}" data-s="${esc(t.short)}" data-col="${clubColor(t)}" src="${BADGE[0].replace('{c}', t.code)}" onerror="__badgeNext(this)">` : `<span class="fx-badge fx-badge-fb" style="background:${clubColor(t)}">${esc(t.short)}</span>`) : '');
   function keyNums(p) {
     if (p.pos === 1) return `xGC ${f2(p.xgc90b)} · CS ${Math.round(p.csProb * 100)}% · saves ${f1(p.saves90b)}`;
     if (p.pos === 2) return `xGC ${f2(p.xgc90b)} · CS ${Math.round(p.csProb * 100)}% · xGI ${f2(p.xgi90b)} · DC ${f2(p.dc90b)}`;
@@ -262,6 +265,7 @@
       <h3>My team tab</h3>${dl([
         ['Verdict', 'Hold = performing at least at the position median and not flagged, so leave him alone. Consider swap / Swap: availability = a clearly better affordable alternative exists. Watch: flagged = injury or rotation news but no better option yet.'],
         ['Rank in pos / Rank at price', 'Percentile (0-100%) of his score among all players in his position, and among same-position players within about £0.5m of his price. Hold needs either at 50% or better, so a cheap enabler is judged against cheap peers. Neither is minutes played.'],
+        ['Minutes floor', 'Alternatives, Opportunities and cheaper-option lists only include players who played at least 70% of available minutes over the last 3 gameweeks and at least 40% of all possible season minutes. Both are adjustable in Settings. Players below the floor can still be scored and shown in the Players tab.'],
         ['Gain needed', 'The score gain an alternative must show before a swap is suggested. It is raised when many rivals own the player, because swapping away from a template player is a gamble. Injury-flagged players skip that extra caution. Adjust in Settings. Bench players are only compared with similarly priced alternatives, so the bank is not spent on the bench.'],
         ['Alternatives (best first)', 'Up to N affordable same-position players (N in Settings), ordered by score. Each shows price and the score gain over your current player. Affordable = within your player\'s price plus your bank, and no more than 3 from one club.'],
         ['Squad exposure', 'Clubs many rivals own heavily that you do not: a coverage gap if that club does well.']])}
@@ -345,7 +349,7 @@ Question: what are this squad's biggest strengths/weaknesses and how should I po
     return `<details class="fx-set" ${state.setOpen ? 'open' : ''}><summary>Settings: horizon, form window, score weights by position</summary><div class="fx-setg">
       ${rng('horizon', 'Fixture horizon (gameweeks)', 1, 12, 1, o.horizon)}${rng('recent', 'Recent-form window (gameweeks)', 2, 10, 1, o.recent)}
       ${rng('recentWeight', 'Weight on recent form vs season', 0, 1, 0.1, o.recentWeight)}${rng('minMinutes', 'Minimum season minutes to be scored', 0, 900, 90, o.minMinutes)}
-      ${rng('swapThreshold', 'Score gain needed to suggest a swap', 0.5, 4, 0.1, o.swapThreshold)}${rng('templateWeight', 'Extra caution when many rivals own a player (0 = none)', 0, 3, 0.5, o.templateWeight)}${rng('altCount', 'Alternatives to list per swap', 1, 5, 1, o.altCount || 4)}
+      ${rng('swapThreshold', 'Score gain needed to suggest a swap', 0.5, 4, 0.1, o.swapThreshold)}${rng('templateWeight', 'Extra caution when many rivals own a player (0 = none)', 0, 3, 0.5, o.templateWeight)}${rng('minSecurity', 'Minimum minutes security for recommendations (last 3 GWs)', 0, 1, 0.05, o.minSecurity)}${rng('minSeasonShare', 'Minimum share of season minutes for recommendations', 0, 1, 0.05, o.minSeasonShare)}${rng('altCount', 'Alternatives to list per swap', 1, 5, 1, o.altCount || 4)}
       </div>
       <p class="fx-note" style="margin-top:.8rem">Score weights are set per position. Choose a position:</p>
       <p>${[1, 2, 3, 4].map((n) => `<button class="fx-btn ${ps === n ? 'on' : ''}" data-act="wposSel" data-v="${n}">${POSN[n]}</button>`).join(' ')}</p>
