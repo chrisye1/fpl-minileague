@@ -20,7 +20,7 @@
   const tm = (id) => esc(M.teamById[id].short);
   function flag(p) { return p.flagged ? ` <span class="fx-tag b" title="${esc(p.news)}">${p.status === 'a' ? (p.chance + '%') : p.status === 'd' ? (p.chance + '%') : p.status.toUpperCase()}</span>` : ''; }
   function saveSettings() { try { localStorage.setItem(SETKEY, JSON.stringify(state.settings)); } catch (e) {} }
-  function rebuild() { M = FPLX.build(data, state.settings); }
+  function rebuild() { M = FPLX.build(data, state.settings); state.sim = null; state.fcRes = null; }
 
   // generic sortable table
   function table(id, cols, rows, o) {
@@ -264,6 +264,103 @@
       <p><b>Step 3: scale.</b> Score = total ÷ sum of weights × 3 − availability penalty = ${sgn(tot, 2)} ÷ ${n(W.wsum)} × 3 − ${n(p.availPenalty)} = <b>${p.score == null ? '–' : sgn(p.score, 2)}</b>. The ×3 just stretches the scale so a good player sits around +1 and a standout around +3.</p>
       <p><b>Step 4: rank.</b> His score puts him at the ${Math.round(p.pct * 100)}th percentile of ${pn}s overall and the ${Math.round(p.bandPct * 100)}th among ${pn}s of similar price. That, plus a clearly better affordable alternative, is what the My team tab uses for Hold or Consider swap. Value per £ is simply xPts/90 ÷ price (${n(p.xpts90b)} ÷ ${n(p.price, 1)} = ${n(p.value, 3)}), and is then turned into a z-score like the rest.</p>`;
   }
+  // ---------- forecast: Monte Carlo of the next gameweeks
+  const pc = (x) => (x > 0 && x < 0.01 ? '<1%' : Math.round(x * 100) + '%');
+  function ensureSim() {
+    if (state.sim) return true;
+    if (!state.simBusy) {
+      state.simBusy = true;
+      setTimeout(() => { try { state.sim = FPLSIM.run(M, { n: 3000 }); } catch (err) { state.simErr = String(err); } state.simBusy = false; if (state.tab === 'forecast') keepScroll(render); }, 30);
+    }
+    return false;
+  }
+  function fanChart(fan, now) {
+    const W = 640, H = 230, L = 46, R = 12, T = 14, B = 28;
+    const pts = [{ gw: 'now', p10: now, p50: now, p90: now }].concat(fan);
+    const lo = Math.min(0, ...pts.map((p) => p.p10)), hi = Math.max(0, ...pts.map((p) => p.p90));
+    const pad = (hi - lo) * 0.08 || 5, y0 = lo - pad, y1 = hi + pad;
+    const X = (i) => L + (i / (pts.length - 1)) * (W - L - R), Y = (v) => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+    const band = pts.map((p, i) => `${X(i)},${Y(p.p90)}`).concat(pts.slice().reverse().map((p, i) => `${X(pts.length - 1 - i)},${Y(p.p10)}`)).join(' ');
+    const line = pts.map((p, i) => `${X(i)},${Y(p.p50)}`).join(' ');
+    const ticks = [y0, (y0 + y1) / 2, y1].map((v) => Math.round(v / 5) * 5);
+    return `<svg viewBox="0 0 ${W} ${H}" class="fx-svg" role="img" aria-label="Projected points gap to the leader">
+      ${ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".1"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">${v}</text>`).join('')}
+      <line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="currentColor" opacity=".55" stroke-dasharray="4 3"/><text x="${W - R}" y="${Y(0) - 4}" text-anchor="end" font-size="10" fill="currentColor" opacity=".7">level with the leader</text>
+      <polygon points="${band}" fill="currentColor" opacity=".13"/><polyline points="${line}" fill="none" stroke="currentColor" stroke-width="2"/>
+      ${pts.map((p, i) => `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="currentColor" opacity=".7">${i === 0 ? 'now' : 'GW' + p.gw}</text>`).join('')}</svg>`;
+  }
+  function viewForecast() {
+    if (!M.myM || !M.myM.has) return `<div class="fx-card"><h2>Forecast</h2><p class="fx-note">Pick your team using the "Viewing as" dropdown first.</p></div>`;
+    if (!ensureSim()) return `<div class="fx-card"><h2>Forecast</h2><p class="fx-note">${state.simErr ? 'Could not run the simulation: ' + esc(state.simErr) : 'Simulating the next ' + M.horizonGws.length + ' gameweeks (3,000 runs)…'}</p></div>`;
+    const R = state.sim, B = R.baseline, me = B.me, myM = M.myM, G = R.gws;
+    const lead = B.rows.filter((r) => r.e !== myM.e).sort((a, b) => b.tot - a.tot)[0];
+    const nowGap = myM.tot - lead.tot, last = B.fan[B.fan.length - 1];
+    const rows = B.rows.slice().sort((a, b) => b.p50 - a.p50);
+    const cols = [
+      { k: 'mgr', h: 'Manager', l: 1, v: (r) => r.name, r: (r) => `<b>${esc(r.name)}</b>${r.e === myM.e ? ' <span class="fx-mut">(you)</span>' : ''}` },
+      { k: 'tot', h: 'Pts now', r: (r) => r.tot },
+      { k: 'p50', h: 'Median GW' + G[G.length - 1], tip: 'Median simulated points total after the last gameweek of the horizon', r: (r) => Math.round(r.p50) },
+      { k: 'rng', h: 'Range (10-90%)', v: (r) => r.p90 - r.p10, r: (r) => Math.round(r.p10) + '–' + Math.round(r.p90) },
+      { k: 'p1', h: 'Win chance', tip: 'Chance of being top of the league after the horizon', r: (r) => pc(r.p1) },
+      { k: 'top3', h: 'Top 3', r: (r) => pc(r.top3) },
+      { k: 'mr', h: 'Avg rank', r: (r) => f1(r.meanRank) },
+    ];
+    const vsCols = [
+      { k: 'name', h: 'Rival', l: 1, v: (r) => r.name, r: (r) => esc(r.name) },
+      { k: 'now', h: 'You are now', tip: 'Your points minus theirs today', r: (r) => sgn(r.now, 0) },
+      { k: 'median', h: 'Median after GW' + G[G.length - 1], r: (r) => sgn(r.median, 0) },
+      { k: 'rng', h: 'Range (10-90%)', v: (r) => r.p90 - r.p10, r: (r) => sgn(r.p10, 0) + ' to ' + sgn(r.p90, 0) },
+      { k: 'pAhead', h: 'Chance you finish ahead', r: (r) => `<b>${pc(r.pAhead)}</b>` },
+    ];
+    return `<div class="fx-card"><h2>Forecast: next ${G.length} gameweeks (GW${G[0]}–${G[G.length - 1]})</h2>
+      <p class="fx-note">${R.N.toLocaleString()} simulated runs. Every remaining fixture is simulated using each player's position-specific numbers, the opponent, teammates sharing clean sheets and goals, minutes risk, captaincy and automatic substitutions. <b>Assumes every rival keeps their current squad, captain and chips</b>, so treat it as "what happens if nobody changes anything", not a prediction. In particular it does <b>not</b> include rivals playing their unused first-half chips (see the Chips table on the Rivals tab; they expire at the GW19 deadline), which will add upside for some of them. The further out, the less reliable.</p>
+      <p><b>You:</b> ${sgn(nowGap, 0)} pts vs the leader today. Median after GW${G[G.length - 1]}: ${sgn(last.p50, 0)} (range ${sgn(last.p10, 0)} to ${sgn(last.p90, 0)}). Chance of ${pc(me.p1)} to lead, ${pc(me.top3)} for top 3, average finish ${f1(me.meanRank)}.</p>
+      <h3>Your gap to the best of the others</h3>${fanChart(B.fan, nowGap)}
+      <p class="fx-note">Line = median, shaded = 10th–90th percentile. Above the dashed line means you would be leading.</p>
+      <h3>League outlook</h3>${table('fcRank', cols, rows, { cls: (r) => (r.e === myM.e ? 'me' : ''), sort: { k: 'p50', d: -1 } })}
+      <h3>You against each rival</h3>${table('fcVs', vsCols, B.vs, { sort: { k: 'pAhead', d: 1 } })}</div>
+      ${scenarioCard(R, myM)}`;
+  }
+  function scenarioCard(R, myM) {
+    const fc = state.fc = state.fc || { out: null, in: null, cap: null, chipType: '', chipGw: R.gws[0], hit: 0 };
+    const picks = myM.picks.slice().sort((a, b) => a.slot - b.slot);
+    const outP = picks.find((k) => k.id === fc.out);
+    const cand = outP ? Object.values(M.P).filter((p) => p.pos === outP.p.pos && !p.mine && R.pidx[p.id] !== undefined).sort((a, b) => b.score - a.score) : [];
+    const sel = (key, opts, val) => `<select data-fc="${key}"><option value="">–</option>${opts.map((o) => `<option value="${o[0]}" ${String(o[0]) === String(val) ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
+    const inP = fc.in ? M.P[fc.in] : null;
+    let warn = '';
+    if (outP && inP) {
+      const need = inP.price - outP.p.price - myM.bank;
+      if (need > 1e-9) warn += `Not affordable: needs £${f1(need)}m more than your bank. `;
+      const clubN = myM.picks.filter((k) => k.p.team === inP.team && k.id !== outP.id).length;
+      if (clubN >= 3) warn += `You would have more than 3 players from ${esc(M.teamById[inP.team].short)}. `;
+    }
+    const res = state.fcRes;
+    let out = '';
+    if (res) {
+      const B = R.baseline.me, S = res.me, d = (a, b) => (a - b) * 100;
+      const dPct = (a, b) => { const v = d(a, b); return (v > 0 ? '+' : '') + Math.round(v) + ' pts'; };
+      const dExp = res.expPoints - R.baseline.expPoints;
+      const rivalRows = R.baseline.vs.map((v) => { const sv = res.vs.find((x) => x.e === v.e); return { name: v.name, base: v.pAhead, scen: sv.pAhead, d: sv.pAhead - v.pAhead }; }).filter((r) => Math.abs(r.d) >= 0.02).sort((a, b) => b.d - a.d);
+      const sdOf = (r) => r.p90 - r.p10;
+      out = `<div class="fx-sum"><p><b>Result of your scenario</b> (versus holding):</p>
+        <p>Expected points over the horizon: <b>${sgn(dExp, 1)}</b>. Median finishing total ${sgn(S.p50 - B.p50, 0)}. Range width ${Math.round(sdOf(S))} vs ${Math.round(sdOf(B))} (wider means more variance).</p>
+        <p>Win chance ${pc(B.p1)} → <b>${pc(S.p1)}</b> · Top 3 ${pc(B.top3)} → <b>${pc(S.top3)}</b> · Average finish ${f1(B.meanRank)} → <b>${f1(S.meanRank)}</b>.</p>
+        ${rivalRows.length ? `<p>Chance of finishing ahead of: ${rivalRows.map((r) => `${esc(r.name)} ${pc(r.base)} → <b>${pc(r.scen)}</b>`).join(' · ')}.</p>` : '<p>No rival changes by more than 2 percentage points.</p>'}
+        ${Math.abs(dExp) < 1 ? '<p class="fx-note">A difference this small is within the noise of the simulation. If the change gains little, "if it ain\'t broke" probably applies.</p>' : ''}</div>`;
+    }
+    return `<div class="fx-card"><h2>Try a scenario</h2><p class="fx-note">Change something for your team only and compare it with holding. The same simulated results are used for both, so the difference is the change itself, including how it moves you relative to rivals who own the same players.</p>
+      <div class="fx-setg">
+        <label>Player out ${sel('out', picks.map((k) => [k.id, `${k.p.name} (${POSN[k.p.pos]}, £${f1(k.p.price)}m)`]), fc.out)}</label>
+        <label>Player in ${sel('in', cand.map((p) => [p.id, `${p.name} (${esc(M.teamById[p.team].short)}, £${f1(p.price)}m, score ${sgn(p.score)}, ${p.rivals} rivals)`]), fc.in)}</label>
+        <label>Transfer cost ${sel('hit', [[0, 'Free transfer'], [4, 'Take a hit (-4)']], fc.hit)}</label>
+        <label>Captain ${sel('cap', picks.filter((k) => k.slot <= 11).map((k) => [k.id, k.p.name + (k.cap ? ' (current)' : '')]), fc.cap)}</label>
+        <label>Chip ${sel('chipType', [['bboost', 'Bench Boost'], ['3xc', 'Triple Captain']], fc.chipType)}</label>
+        <label>Chip gameweek ${sel('chipGw', R.gws.map((g) => [g, 'GW' + g]), fc.chipGw)}</label>
+      </div>
+      ${warn ? `<p class="fx-bad">${warn}The simulation will still run.</p>` : ''}
+      <p><button class="fx-btn on" data-act="fcRun">Run scenario</button> <button class="fx-btn" data-act="fcReset">Clear</button></p>${out}</div>`;
+  }
   function viewGuide() {
     const dl = (rows) => '<dl class="fx-gl">' + rows.map((r) => `<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('') + '</dl>';
     return `<div class="fx-card"><h2>Guide: what the fields mean</h2><p class="fx-note">Hover (desktop) or use this page (phone) for the full definitions. Click any player or club anywhere to drill into the detail.</p>
@@ -296,6 +393,11 @@
       <h3>Opportunities tab</h3>${dl([
         ['Under-leveraged', 'High score with few rivals and low overall ownership: the picks the league is overlooking.'],
         ['Price vs xPts/90 chart', 'Higher and further left = more output per pound. Large solid dots are owned by one rival or fewer.']])}
+      <h3>Forecast tab</h3>${dl([
+        ['Win chance / Top 3 / Avg rank', 'Share of the simulated runs in which the manager tops the league, finishes in the top three, and their average finishing position after the horizon.'],
+        ['Range (10-90%)', 'The middle 80% of simulated outcomes: 1 run in 10 ends below the first number, 1 in 10 above the second. A wide range means a squad with more variance.'],
+        ['Gap to the best of the others', 'Your points minus the points of whoever is top among the others. Above the dashed line means you would lead.'],
+        ['Scenario', 'Change a player, captain, or chip for your team only, then compare it with holding. Both use the same simulated results, so the difference comes from the change alone. Rivals are assumed to hold.']])}
       <h3>Limits</h3><p class="fx-note">xG comes from the official FPL feed. Bonus points, cards and penalties are not modelled. The score is a second opinion built from a model, not a prediction; use judgement on injuries and team news.</p></div>`;
   }
   function viewPlayers() {
@@ -416,9 +518,9 @@ Question: what are this squad's biggest strengths/weaknesses and how should I po
   }
 
   // ---------- render
-  const TABS = [['overview', 'Overview'], ['rivals', 'Rivals'], ['mine', 'My team'], ['opps', 'Opportunities'], ['fixtures', 'Fixtures'], ['players', 'Players'], ['guide', 'Guide']];
+  const TABS = [['overview', 'Overview'], ['rivals', 'Rivals'], ['mine', 'My team'], ['opps', 'Opportunities'], ['fixtures', 'Fixtures'], ['forecast', 'Forecast'], ['players', 'Players'], ['guide', 'Guide']];
   function render() {
-    const views = { overview: viewOverview, rivals: viewRivals, mine: viewMine, opps: viewOpps, fixtures: viewFixtures, players: viewPlayers, guide: viewGuide };
+    const views = { overview: viewOverview, rivals: viewRivals, mine: viewMine, opps: viewOpps, fixtures: viewFixtures, forecast: viewForecast, players: viewPlayers, guide: viewGuide };
     const m = data.meta;
     let drawer = '';
     if (state.drill) {
@@ -444,10 +546,23 @@ Question: what are this squad's biggest strengths/weaknesses and how should I po
     else if (a === 'sort') { state.sort[el.dataset.table] = { k: el.dataset.k, d: +el.dataset.d }; keepScroll(render); }
     else if (a === 'oppPos') { state.oppPos = el.dataset.v; keepScroll(render); }
     else if (a === 'wposSel') { state.wposSel = +el.dataset.v; state.setOpen = true; keepScroll(render); }
+    else if (a === 'fcRun') {
+      const fc = state.fc || {};
+      state.fcRes = state.sim.scenario({ out: fc.out || null, in: fc.out && fc.in ? +fc.in : null, cap: fc.cap ? +fc.cap : null, hit: +fc.hit || 0, chip: fc.chipType ? { type: fc.chipType, gw: +fc.chipGw } : null });
+      keepScroll(render);
+    }
+    else if (a === 'fcReset') { state.fc = null; state.fcRes = null; keepScroll(render); }
     else if (a === 'plPos') { state.plPos = el.dataset.v; keepScroll(render); }
     else if (a === 'fxMode') { state.fx = el.dataset.v; keepScroll(render); }
     else if (a === 'copy') { copy(copyText(el.dataset.what, id)); }
     else if (a === 'reset') { state.settings = {}; saveSettings(); rebuild(); keepScroll(render); }
+  });
+  document.addEventListener('change', (e) => {
+    const k = e.target.dataset && e.target.dataset.fc; if (!k) return;
+    const fc = state.fc = state.fc || {}; const v = e.target.value;
+    fc[k] = v === '' ? null : (k === 'chipType' ? v : +v);
+    if (k === 'out') fc.in = null;
+    state.fcRes = null; keepScroll(render);
   });
   document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.act === 'exPick') { state.exId = +e.target.value; keepScroll(render); } });
   document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.act === 'pickMe') { state.settings.me = +e.target.value; saveSettings(); rebuild(); state.drill = null; state.mgr = null; render(); window.scrollTo(0, 0); } });
