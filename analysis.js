@@ -20,6 +20,7 @@
     minMinutes: 270,     // season minutes needed to be scored
     shrinkMatches: 3,    // pseudo-matches pulling team ratings toward league average
     shrinkMinutes: 270,  // pseudo-minutes pulling player rates toward position average
+    templateWeight: 1.5, // raises the swap bar for players many rivals own (swapping away from the template is a gamble)
     swapThreshold: 1.5,  // "if it ain't broke": minimum score gain needed before a swap is suggested
     // score weights per position (GK, DEF, MID, FWD): expected points, fixtures, value, due-for-returns, minutes security
     wpos: {
@@ -237,6 +238,13 @@
       });
       const sc = ps.map((p) => p.score).sort((x, y) => x - y);
       ps.forEach((p) => { p.pct = sc.filter((x) => x < p.score).length / Math.max(1, sc.length - 1); });
+      // price-aware rank: percentile among same-position players of similar price (cheap enablers are judged against cheap peers)
+      ps.forEach((p) => {
+        let peers = ps.filter((x) => x !== p && Math.abs(x.price - p.price) <= 0.5);
+        if (peers.length < 6) peers = ps.filter((x) => x !== p && Math.abs(x.price - p.price) <= 1.0);
+        p.bandN = peers.length;
+        p.bandPct = peers.length >= 3 ? peers.filter((x) => x.score < p.score).length / peers.length : p.pct;
+      });
     });
 
     // ---------- ownership across the league
@@ -310,9 +318,12 @@
     const swaps = [];
     if (myM && myM.has) {
       const clubs = myM.clubCount;
+      const nRiv = Math.max(1, rivals.length);
       myM.picks.forEach((k) => {
         const p = k.p;
-        const budget = p.price + myM.bank;
+        const inXI = k.slot <= 11;
+        // starters can use the bank; bench players are only compared with similarly priced players (no spending the bank on the bench)
+        const budget = inXI ? p.price + myM.bank : p.price + 0.5;
         const cands = Object.values(P).filter((c) => c.pos === p.pos && !c.mine && c.score !== null && c.price <= budget + 1e-9 &&
           (c.status === 'a' || (c.chance !== null && c.chance >= 75)) &&
           ((clubs[c.team] || 0) - (c.team === p.team ? 1 : 0)) < 3)
@@ -320,13 +331,23 @@
         const best = cands[0];
         const mineScore = p.score === null ? -1 : p.score;
         const gain = best ? best.score - mineScore : 0;
+        const share = p.rivals / nRiv;
+        const need = p.flagged ? opts.swapThreshold : opts.swapThreshold * (1 + opts.templateWeight * share);
+        const okRank = p.score !== null && (p.pct >= 0.5 || p.bandPct >= 0.5);
         let verdict = 'Hold';
-        const inXI = k.slot <= 11;
         if (p.score === null) verdict = inXI ? 'Not enough data' : 'Bench (not scored)';
-        else if (p.pct >= 0.5 && !p.flagged) verdict = 'Hold';          // working fine: leave it alone
-        else if (best && gain >= opts.swapThreshold) verdict = p.flagged ? 'Swap: availability' : 'Consider swap';
+        else if (okRank && !p.flagged) verdict = 'Hold';                 // fine for his position or his price band: leave him alone
+        else if (best && gain >= need) verdict = p.flagged ? 'Swap: availability' : 'Consider swap';
         else verdict = p.flagged ? 'Watch: flagged' : 'Hold';
-        swaps.push({ pick: k, p, cands, gain, verdict, budget });
+        // plain-English reasons
+        const why = [];
+        if (p.parts) {
+          const nm = { xpts: 'expected points', fixtures: 'fixtures', value: 'value for price', regress: 'over-performing (due to cool off)', security: 'minutes' };
+          Object.keys(p.parts).filter((q) => p.parts[q] < -0.1).sort((x, y) => p.parts[x] - p.parts[y]).slice(0, 2).forEach((q) => why.push(nm[q] + ' ' + p.parts[q].toFixed(2)));
+        }
+        if (share >= 0.4) why.push(p.rivals + ' of ' + nRiv + ' rivals own him' + (p.flagged ? '' : ' (swapping away is a gamble; gain needed raised to ' + need.toFixed(1) + ')'));
+        if (!inXI) why.push('bench: compared with similarly priced players only');
+        swaps.push({ pick: k, p, cands, gain, verdict, budget, why, need });
       });
     }
 

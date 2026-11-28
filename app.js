@@ -164,8 +164,10 @@
       { k: 'pos', h: 'Pos', l: 1, v: (s) => s.p.pos, r: (s) => pos(s.p) }, { k: 'team', h: 'Club', l: 1, v: (s) => s.p.teamShort, r: (s) => esc(s.p.teamShort) },
       { k: 'price', h: '£m', v: (s) => s.p.price, r: (s) => f1(s.p.price) },
       { k: 'score', h: 'Score', v: (s) => s.p.score, r: (s) => (s.p.score == null ? '–' : sgn(s.p.score)) },
-      { k: 'pct', h: 'Rank in pos', tip: 'Percentile among scored players in the same position', v: (s) => s.p.pct, r: (s) => (s.p.pct == null ? '–' : Math.round(s.p.pct * 100) + '%') },
-      { k: 'verdict', h: 'Verdict', l: 1, v: (s) => s.verdict, r: (s) => `<span class="${/^Hold/.test(s.verdict) ? 'fx-mut' : /Swap|Consider/.test(s.verdict) ? 'fx-bad' : ''}">${esc(s.verdict)}</span>` },
+      { k: 'pct', h: 'Rank in pos', tip: 'Percentile among scored players in the same position (not minutes played)', v: (s) => s.p.pct, r: (s) => (s.p.pct == null ? '–' : Math.round(s.p.pct * 100) + '%') },
+      { k: 'bandPct', h: 'Rank at price', tip: 'Percentile among same-position players within about £0.5m of his price: judges cheap enablers against cheap peers', v: (s) => s.p.bandPct, r: (s) => (s.p.bandPct == null ? '–' : Math.round(s.p.bandPct * 100) + '%') },
+      { k: 'riv', h: 'Rivals', tip: 'How many rivals own him', v: (s) => s.p.rivals, r: (s) => s.p.rivals },
+      { k: 'verdict', h: 'Verdict', l: 1, v: (s) => s.verdict, r: (s) => `<span class="${/^Hold/.test(s.verdict) ? 'fx-mut' : /Swap|Consider/.test(s.verdict) ? 'fx-bad' : ''}">${esc(s.verdict)}</span>${s.verdict !== 'Hold' && s.why.length ? `<div class="fx-note" style="margin:.15rem 0 0">${esc(s.why.join(' · '))}</div>` : ''}` },
       { k: 'alt', h: 'Alternatives (best first)', l: 1, v: (s) => (s.cands[0] ? s.gain : -99), r: (s) => (s.cands[0] && /Swap|Consider|Watch/.test(s.verdict) ? altList(s) : '<span class="fx-mut">–</span>') },
     ];
     const exp = M.clubExposure.filter((c) => c.rivalAvg >= 1.2 && c.mine === 0).slice(0, 6);
@@ -230,6 +232,8 @@
         ['Status badges', 'Red % badge = chance of playing (flagged). Orange I/S/U = injured/suspended/unavailable.']])}
       <h3>My team tab</h3>${dl([
         ['Verdict', 'Hold = performing at least at the position median and not flagged, so leave him alone. Consider swap / Swap: availability = a clearly better affordable alternative exists. Watch: flagged = injury or rotation news but no better option yet.'],
+        ['Rank in pos / Rank at price', 'Percentile (0-100%) of his score among all players in his position, and among same-position players within about £0.5m of his price. Hold needs either at 50% or better, so a cheap enabler is judged against cheap peers. Neither is minutes played.'],
+        ['Gain needed', 'The score gain an alternative must show before a swap is suggested. It is raised when many rivals own the player, because swapping away from a template player is a gamble. Injury-flagged players skip that extra caution. Adjust in Settings. Bench players are only compared with similarly priced alternatives, so the bank is not spent on the bench.'],
         ['Alternatives (best first)', 'Up to N affordable same-position players (N in Settings), ordered by score. Each shows price and the score gain over your current player. Affordable = within your player\'s price plus your bank, and no more than 3 from one club.'],
         ['Squad exposure', 'Clubs many rivals own heavily that you do not: a coverage gap if that club does well.']])}
       <h3>Rivals tab</h3>${dl([
@@ -312,7 +316,7 @@ Question: what are this squad's biggest strengths/weaknesses and how should I po
     return `<details class="fx-set" ${state.setOpen ? 'open' : ''}><summary>Settings: horizon, form window, score weights by position</summary><div class="fx-setg">
       ${rng('horizon', 'Fixture horizon (gameweeks)', 1, 12, 1, o.horizon)}${rng('recent', 'Recent-form window (gameweeks)', 2, 10, 1, o.recent)}
       ${rng('recentWeight', 'Weight on recent form vs season', 0, 1, 0.1, o.recentWeight)}${rng('minMinutes', 'Minimum season minutes to be scored', 0, 900, 90, o.minMinutes)}
-      ${rng('swapThreshold', 'Score gain needed to suggest a swap', 0.5, 4, 0.1, o.swapThreshold)}${rng('altCount', 'Alternatives to list per swap', 1, 5, 1, o.altCount || 4)}
+      ${rng('swapThreshold', 'Score gain needed to suggest a swap', 0.5, 4, 0.1, o.swapThreshold)}${rng('templateWeight', 'Extra caution when many rivals own a player (0 = none)', 0, 3, 0.5, o.templateWeight)}${rng('altCount', 'Alternatives to list per swap', 1, 5, 1, o.altCount || 4)}
       </div>
       <p class="fx-note" style="margin-top:.8rem">Score weights are set per position. Choose a position:</p>
       <p>${[1, 2, 3, 4].map((n) => `<button class="fx-btn ${ps === n ? 'on' : ''}" data-act="wposSel" data-v="${n}">${POSN[n]}</button>`).join(' ')}</p>
