@@ -83,9 +83,13 @@ try {
     let p = await get(`/entry/${r.entry}/event/${curGw}/picks/`, { optional: true });
     if (!p && curGw > 1) { used = curGw - 1; p = await get(`/entry/${r.entry}/event/${used}/picks/`, { optional: true }); }
     if (!p) return;
+    // season history: chips played (with gameweek), transfers and point hits
+    let hist = null;
+    const hh = await get(`/entry/${r.entry}/history/`, { optional: true });
+    if (hh) hist = { chips: (hh.chips || []).map((c) => [c.name, c.event]), moves: (hh.current || []).reduce((s, g) => s + (g.event_transfers || 0), 0), hits: (hh.current || []).reduce((s, g) => s + (g.event_transfers_cost || 0), 0) };
     const h = p.entry_history || {};
     squads[r.entry] = {
-      gw: used, chip: p.active_chip || null, pts: h.points, val: (h.value || 0) / 10, bank: (h.bank || 0) / 10,
+      gw: used, chip: p.active_chip || null, hist, pts: h.points, val: (h.value || 0) / 10, bank: (h.bank || 0) / 10,
       tr: h.event_transfers, cost: h.event_transfers_cost,
       picks: p.picks.map((k) => [k.element, k.position, k.multiplier, k.is_captain ? 1 : 0, k.is_vice_captain ? 1 : 0]),
     };

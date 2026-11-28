@@ -276,6 +276,9 @@
       const clubCount = {};
       picks.forEach((k) => { clubCount[k.p.team] = (clubCount[k.p.team] || 0) + 1; });
       const topClub = Object.keys(clubCount).sort((a, b) => clubCount[b] - clubCount[a])[0];
+      const CH = ['wildcard', 'freehit', 'bboost', '3xc'], half = nextGw && nextGw <= 18 ? 1 : 2;
+      const used = ((sq.hist && sq.hist.chips) || []).filter((c) => (half === 1 ? c[1] <= 18 : c[1] >= 19));
+      o.chipHist = sq.hist ? { half, used, left: CH.filter((c) => !used.some((u) => u[0] === c)), all: sq.hist.chips, moves: sq.hist.moves, hits: sq.hist.hits, gwsToExpiry: half === 1 ? 19 - nextGw : null } : null;
       Object.assign(o, {
         picks, xi, bench, chip: sq.chip, val: sq.val, bank: sq.bank, transfers: sq.tr, cost: sq.cost,
         captain: (picks.find((k) => k.cap) || {}).p,

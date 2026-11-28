@@ -133,6 +133,22 @@
     return '<ul class="fx-ul">' + a.map((x) => `<li><b>${tm(x.team)}</b> GW${x.gw} ${x.venue === 'H' ? 'vs' : '@'} ${esc(x.oppShort)}: official ${x.official}, model ${f1(x.attDiff)}</li>`).join('') + '</ul>';
   }
 
+  const CHN = { wildcard: 'Wildcard', freehit: 'Free Hit', bboost: 'Bench Boost', '3xc': 'Triple Captain' };
+  function chipsTable(rows) {
+    const withH = rows.filter((m) => m.chipHist);
+    if (!withH.length) return '';
+    const h1 = withH[0].chipHist.half === 1, gws = withH[0].chipHist.gwsToExpiry;
+    const cell = (m, c) => { const u = m.chipHist.used.find((x) => x[0] === c); return u ? `<span class="fx-mut">GW${u[1]}</span>` : `<span class="fx-good">in hand</span>`; };
+    const cols = [
+      { k: 'mgr', h: 'Manager', l: 1, v: (m) => m.mgr, r: (m) => `<b>${esc(m.mgr)}</b>${m.me ? ' <span class="fx-mut">(you)</span>' : ''}` },
+      ...['wildcard', 'freehit', 'bboost', '3xc'].map((c) => ({ k: 'c_' + c, h: CHN[c], tip: 'Used in this gameweek, or still in hand for the current half', v: (m) => (m.chipHist.used.some((x) => x[0] === c) ? 0 : 1), r: (m) => cell(m, c) })),
+      { k: 'left', h: 'Chips left', v: (m) => m.chipHist.left.length, r: (m) => m.chipHist.left.length },
+      { k: 'moves', h: 'Transfers', tip: 'Total transfers made this season', v: (m) => m.chipHist.moves, r: (m) => m.chipHist.moves },
+      { k: 'hits', h: 'Hit pts', tip: 'Points lost to extra transfers this season', v: (m) => m.chipHist.hits, r: (m) => (m.chipHist.hits ? '-' + m.chipHist.hits : 0) },
+    ];
+    return `<div class="fx-card"><h2>Chips</h2><p class="fx-note">${h1 ? `First-half chips must be played before the GW19 deadline: ${gws} gameweek${gws === 1 ? '' : 's'} to go, and unused chips are lost.` : 'Second-half chips shown.'} A manager with several chips left will have to use them soon, so expect Bench Boost, Triple Captain and Free Hit gameweeks from them.</p>
+      ${table('chips', cols, withH, { cls: (m) => (m.me ? 'me' : ''), sort: { k: 'left', d: -1 } })}</div>`;
+  }
   function viewRivals() {
     const rows = M.managers.filter((m) => m.has);
     const cols = [
@@ -148,8 +164,9 @@
     let detail = '';
     const sel = M.managers.find((m) => m.e === state.mgr);
     if (sel && sel.has) detail = managerDetail(sel);
+    const chipsCard = chipsTable(rows);
     return `<div class="fx-card"><h2>League: strengths and weaknesses</h2><p class="fx-note">Click a manager to drill into their squad. Ranks compare the whole league on underlying numbers, not points so far.</p>
-      ${table('rivals', cols, rows, { row: { act: 'manager', id: (m) => m.e }, cls: (m) => (m.me ? 'me' : ''), sort: { k: 'rank', d: 1 } })}</div>${detail}`;
+      ${table('rivals', cols, rows, { row: { act: 'manager', id: (m) => m.e }, cls: (m) => (m.me ? 'me' : ''), sort: { k: 'rank', d: 1 } })}</div>${chipsCard}${detail}`;
   }
   function managerDetail(m) {
     const cols = [{ k: 'slot', h: 'Slot', r: (k) => (k.slot <= 11 ? k.slot : 'bench') }].concat(colsPlayer().filter((c) => ['name', 'pos', 'team', 'price', 'score', 'xpts90b', 'delta', 'fixEase', 'security', 'rivals'].includes(c.k)).map((c) => Object.assign({}, c, { v: (k) => (c.v ? c.v(k.p) : k.p[c.k]), r: (k) => c.r(k.p) + (c.k === 'name' ? (k.cap ? ' <span class="fx-tag">C</span>' : k.vice ? ' <span class="fx-tag">V</span>' : '') : '') })));
