@@ -289,6 +289,46 @@
   }
 
   // ---------- drawers
+  // plain-English read of a player's numbers
+  function playerSummary(p) {
+    const pn = POSN[p.pos], avg = M.posAvg[p.pos], N = M.horizonGws.length, out = [];
+    const peers = Object.values(M.P).filter((q) => q.pos === p.pos && q.eligible);
+    const avgX = peers.length ? sum(peers.map((q) => q.xpts90b)) / peers.length : p.xpts90b;
+    const pctTxt = (x) => { const v = Math.round(x * 100); return v + (v % 10 === 1 && v !== 11 ? 'st' : v % 10 === 2 && v !== 12 ? 'nd' : v % 10 === 3 && v !== 13 ? 'rd' : 'th'); };
+    if (p.score == null) return `<p>${esc(p.name)} (£${f1(p.price)}m ${pn}) hasn't played enough minutes this season to be scored reliably, so treat the numbers below as indicative only.</p>`;
+    // headline
+    const tier = p.pct >= 0.8 ? 'one of the better' : p.pct >= 0.5 ? 'an above-average' : p.pct >= 0.25 ? 'a below-average' : 'one of the weaker';
+    const pnS = /^one/.test(tier) ? pn + 's' : pn;
+    out.push(`<b>${esc(p.name)}</b> is ${tier} ${pnS} right now: score ${sgn(p.score)}, ${pctTxt(p.pct)} percentile among ${pn}s and ${pctTxt(p.bandPct)} among ${pn}s at a similar price (£${f1(p.price)}m).`);
+    // underlying output
+    const better = (v, a, lowIsGood) => ((lowIsGood ? a - v : v - a) / (a || 1) > 0.1 ? 'better than' : (lowIsGood ? a - v : v - a) / (a || 1) < -0.1 ? 'worse than' : 'close to');
+    if (p.pos <= 2) {
+      out.push(`His team concedes ${f2(p.xgc90b)} expected goals per 90 while he is on the pitch (${better(p.xgc90b, avg.xgc, true)} the average ${pn}), which is a ${Math.round(p.csProb * 100)}% chance of a clean sheet per match.${p.pos === 1 ? ` He averages ${f1(p.saves90b)} saves per 90.` : ` His attacking threat is ${f2(p.xgi90b)} xGI per 90 (${better(p.xgi90b, avg.xg + avg.xa, false)} average), and he hits the defensive-contribution threshold in about ${Math.round(p.dc90b * 100)}% of 90s.`}`);
+    } else {
+      out.push(`He creates ${f2(p.xgi90b)} expected goal involvements per 90 (${better(p.xgi90b, avg.xg + avg.xa, false)} the average ${pn}), from ${f2(p.xg)} xG and ${f2(p.xa)} xA this season against ${p.g} goals and ${p.a} assists.`);
+    }
+    out.push(`Overall that is worth ${f2(p.xpts90b)} expected points per 90, ${p.xpts90b > avgX * 1.1 ? 'above' : p.xpts90b < avgX * 0.9 ? 'below' : 'around'} the ${f2(avgX)} typical for a ${pn}.`);
+    // luck
+    if (p.delta > 3) out.push(`He has scored ${f1(p.delta)} more points than those numbers justify, so some of his return looks like good fortune and there is a regression risk.`);
+    else if (p.delta < -3) out.push(`He has scored ${f1(-p.delta)} fewer points than his numbers suggest, so he looks unlucky and due some returns.`);
+    else out.push('His points are in line with his underlying numbers, so there is no obvious luck to unwind.');
+    // recent form
+    if (p.recMin > 0 && p.pos > 1) out.push(`Over the last ${M.opts.recent} gameweeks he has ${p.recPts} points from ${f2(p.recXgi)} expected goal involvements.`);
+    // minutes
+    const sec = Math.round(p.security * 100), ss = Math.round(p.seasonShare * 100);
+    out.push(p.reliable ? `Minutes look safe: ${sec}% of available minutes over the last 3 gameweeks and ${ss}% across the season.` : `Minutes are a concern: ${sec}% of available minutes over the last 3 gameweeks and ${ss}% across the season, below your floor, so he is left out of recommendations.`);
+    if (p.flagged) out.push(`Availability: ${p.news ? esc(p.news) : 'flagged'}${p.chance != null ? ' (' + p.chance + '% chance of playing)' : ''}.`);
+    // fixtures
+    const fx = M.teamFixtures[p.team].slice(0, N), key = p.pos <= 2 ? 'defDiff' : 'attDiff';
+    if (fx.length) { const easy = fx.filter((x) => x[key] <= 2.5).length, hard = fx.filter((x) => x[key] >= 3.5).length;
+      out.push(`Fixtures: of the next ${fx.length}, ${easy} ${easy === 1 ? 'looks' : 'look'} easy and ${hard} ${hard === 1 ? 'looks' : 'look'} tough on my model (${p.fixEase > 0.15 ? 'a favourable run' : p.fixEase < -0.15 ? 'a difficult run' : 'a fairly neutral run'}).`); }
+    // league context
+    const own = `${p.rivals} of ${M.rivals.length} rivals own him`;
+    const sw = M.swaps.find((x) => x.p.id === p.id);
+    if (p.mine && sw) out.push(`In your squad: ${esc(sw.verdict)}${sw.why && sw.why.length && sw.verdict !== 'Hold' ? ' (' + esc(sw.why.join('; ')) + ')' : ''}.${sw.why && sw.why.some((w) => /rivals own/.test(w)) ? '' : ' ' + own + '.'}`);
+    else out.push(`${own}${p.rivals <= 1 && p.score > 1 ? ', so he is a genuine differential' : p.rivals >= M.rivals.length * 0.6 ? ', so he is close to a template pick' : ''}.`);
+    return out.map((t) => `<p>${t}</p>`).join('');
+  }
   function drawerPlayer(p) {
     const fx = M.teamFixtures[p.team].slice(0, 8);
     const owners = M.managers.filter((m) => m.has && m.picks.some((k) => k.id === p.id));
@@ -296,6 +336,7 @@
     const tile = (b, s) => `<div class="fx-tile"><b>${b}</b><span>${s}</span></div>`;
     return `<button class="fx-btn fx-x" data-act="close">Close ✕</button><div class="fx-hd" style="border-top:4px solid ${clubColor(M.teamById[p.team])}">${badge(M.teamById[p.team])}<h2 style="font-size:1.25rem">${esc(p.name)} ${flag(p)}</h2></div>
       <p class="fx-note">${pos(p)} ${esc(M.teamById[p.team].name)} · £${f1(p.price)}m · ${f1(p.own)}% owned overall${p.news ? ' · ' + esc(p.news) : ''}${p.pen ? ' · pens #' + p.pen : ''}${p.cor ? ' · corners #' + p.cor : ''}</p>
+      <div class="fx-sum">${playerSummary(p)}</div>
       <div class="fx-tiles">${tile(p.score == null ? '–' : sgn(p.score), 'Opportunity score' + (p.pct != null ? ' (' + Math.round(p.pct * 100) + 'th pct in pos)' : ''))}${tile(f2(p.xpts90b), 'xPts/90 (blended)')}${p.pos <= 2 ? tile(f2(p.xgc90b), 'xGC/90 (chances conceded while on pitch)') + tile(Math.round(p.csProb * 100) + '%', 'Clean-sheet probability per match') : tile(f2(p.xgi90b), 'xGI/90 (blended)')}${p.pos === 1 ? tile(f1(p.saves90b), 'Saves/90') : p.pos === 2 ? tile(f2(p.xgi90b), 'xGI/90 (attacking threat)') : tile(`${f2(p.xg)} / ${f2(p.xa)}`, 'Season xG / xA')}${p.pos > 1 ? tile(f2(p.dc90b), 'Defensive-contribution hits/90 (' + (p.pos === 2 ? '10' : '12') + '+ in a match = 2 pts)') : ''}${tile(sgn(p.delta), 'Points vs expected (season)')}${tile(Math.round(p.security * 100) + '%', 'Minutes security (last 3 GW)')}${tile(`${p.g} goals / ${p.a} assists`, 'Season returns')}${tile(p.rivals + ' of ' + M.rivals.length, 'Rivals owning him')}</div>
       ${gwChart(p)}
       <h3>Score breakdown</h3><p class="fx-note">${p.parts ? Object.keys(p.parts).map((k) => `${k} ${sgn(p.parts[k], 2)}`).join(' · ') + (p.availPenalty ? ` · availability −${f1(p.availPenalty)}` : '') : 'Not enough minutes to score yet.'}</p>
