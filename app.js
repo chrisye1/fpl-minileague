@@ -38,6 +38,9 @@
     const n = M.opts.altCount || 4, mine = s.p.score === null ? -1 : s.p.score;
     return s.cands.slice(0, n).map((c) => `${pl(c)} <span class="fx-mut">£${f1(c.price)}m</span> <span class="fx-good">${sgn(c.score - mine)}</span>`).join(', ');
   }
+  const CLUB = { ARS: '#EF0107', AVL: '#670E36', BOU: '#DA291C', BRE: '#E30613', BHA: '#0057B8', CHE: '#034694', COV: '#59CBE8', CRY: '#1B458F', EVE: '#003399', FUL: '#444444', HUL: '#F5A12D', IPS: '#3A64A3', LEE: '#E5B800', LIV: '#C8102E', MCI: '#6CABDD', MUN: '#DA291C', NEW: '#333333', NFO: '#DD0000', TOT: '#132257', SUN: '#EB172B', BUR: '#6C1D45', WHU: '#7A263A', WOL: '#FDB913', LEI: '#003090' };
+  const clubColor = (t) => CLUB[t.short] || '#888888';
+  const badge = (t) => (t && t.code ? `<img class="fx-badge" alt="" src="https://resources.premierleague.com/premierleague/badges/70/t${t.code}.png" onerror="this.remove()">` : '');
   function keyNums(p) {
     if (p.pos === 1) return `xGC ${f2(p.xgc90b)} · CS ${Math.round(p.csProb * 100)}% · saves ${f1(p.saves90b)}`;
     if (p.pos === 2) return `xGC ${f2(p.xgc90b)} · CS ${Math.round(p.csProb * 100)}% · xGI ${f2(p.xgi90b)} · DC ${f2(p.dc90b)}`;
@@ -216,9 +219,35 @@
       <div class="fx-scroll"><table class="fx-t fx-heat"><thead><tr><th class="l">Team</th>${head}<th title="Attacking fixture ease over horizon (higher = easier)">Att ease</th><th title="Defensive fixture ease over horizon">Def ease</th><th title="Official FDR ease over horizon">Official</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
   }
 
+  function workedExample() {
+    const mineIds = M.myM && M.myM.has ? M.myM.picks.map((k) => k.p) : [];
+    const list = mineIds.concat(M.opportunities.slice(0, 15)).filter((p, i, a) => p.work && a.findIndex((q) => q.id === p.id) === i);
+    if (!list.length) return '';
+    let p = list.find((q) => q.id === state.exId) || list[0];
+    const c = p.comp, W = p.work, n = (x, d) => (+x).toFixed(d == null ? 2 : d), pn = POSN[p.pos];
+    const xgc = n(c.xgc), cs = n(Math.exp(-c.xgc));
+    const F = {
+      1: [`2 − ${xgc}/2 + 4×${cs} + ${n(c.saves)}/3`, 'base 2 pts, minus half the goals conceded, plus 4 pts × clean-sheet chance, plus a third of saves'],
+      2: [`2 − ${xgc}/2 + 4×${cs} + 6×${n(c.xg)} + 3×${n(c.xa)} + 2×${n(c.hits)}`, 'base 2, goals conceded, clean-sheet chance, then xG (6 pts a goal), xA (3 pts an assist) and defensive-contribution hits (2 pts each)'],
+      3: [`2 + ${cs} + 5×${n(c.xg)} + 3×${n(c.xa)} + 2×${n(c.hits)}`, 'base 2, clean-sheet chance (1 pt), xG (5 pts a goal), xA (3 pts), defensive-contribution hits (2 pts each)'],
+      4: [`2 + 4×${n(c.xg)} + 3×${n(c.xa)} + 2×${n(c.hits)}`, 'base 2, xG (4 pts a goal), xA (3 pts), defensive-contribution hits (2 pts each)'],
+    }[p.pos];
+    const lab = { xpts: ['Expected points (xPts/90)', n(W.raw.xpts)], fixtures: ['Fixture ease (next ' + M.horizonGws.length + ' GWs)', sgn(W.raw.fixtures, 2)], value: ['Value (xPts/90 per £m)', n(W.raw.value, 3)], regress: ['Due for returns (minus points vs expected)', sgn(-W.raw.regress)], security: ['Minutes security', Math.round(W.raw.security * 100) + '%'] };
+    const rows = Object.keys(lab).map((k) => `<tr><td class="l">${lab[k][0]}</td><td>${lab[k][1]}</td><td>${sgn(W.z[k], 2)}</td><td>× ${n(W.w[k])}</td><td>${sgn(W.w[k] * W.z[k], 2)}</td></tr>`).join('');
+    const tot = Object.keys(W.w).reduce((s2, k) => s2 + W.w[k] * W.z[k], 0);
+    return `<h3>Worked example: how a score is built</h3>
+      <p class="fx-note">Pick a player (your squad first, then top opportunities): <select data-act="exPick">${list.map((q) => `<option value="${q.id}" ${q.id === p.id ? 'selected' : ''}>${esc(q.name)} (${POSN[q.pos]}, ${esc(q.teamShort)})</option>`).join('')}</select></p>
+      <p><b>Step 1: expected points per 90.</b> For a ${pn}, using his blended season and recent per-90 rates (shrunk toward the position average if he has few minutes):</p>
+      <p class="fx-note">xPts/90 = ${F[0]} = <b>${n(p.xpts90b)}</b><br>(${F[1]})</p>
+      <p><b>Step 2: compare with other ${pn}s.</b> Each ingredient becomes a z-score: how many standard deviations above (+) or below (−) the average ${pn}. Each z-score is multiplied by this position's weight (change them in Settings).</p>
+      <div class="fx-scroll"><table class="fx-t"><thead><tr><th class="l">Ingredient</th><th>His value</th><th>z-score</th><th>Weight</th><th>Contribution</th></tr></thead><tbody>${rows}<tr><td class="l"><b>Total</b></td><td></td><td></td><td>${n(W.wsum)}</td><td><b>${sgn(tot, 2)}</b></td></tr></tbody></table></div>
+      <p><b>Step 3: scale.</b> Score = total ÷ sum of weights × 3 − availability penalty = ${sgn(tot, 2)} ÷ ${n(W.wsum)} × 3 − ${n(p.availPenalty)} = <b>${p.score == null ? '–' : sgn(p.score, 2)}</b>. The ×3 just stretches the scale so a good player sits around +1 and a standout around +3.</p>
+      <p><b>Step 4: rank.</b> His score puts him at the ${Math.round(p.pct * 100)}th percentile of ${pn}s overall and the ${Math.round(p.bandPct * 100)}th among ${pn}s of similar price. That, plus a clearly better affordable alternative, is what the My team tab uses for Hold or Consider swap. Value per £ is simply xPts/90 ÷ price (${n(p.xpts90b)} ÷ ${n(p.price, 1)} = ${n(p.value, 3)}), and is then turned into a z-score like the rest.</p>`;
+  }
   function viewGuide() {
     const dl = (rows) => '<dl class="fx-gl">' + rows.map((r) => `<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('') + '</dl>';
     return `<div class="fx-card"><h2>Guide: what the fields mean</h2><p class="fx-note">Hover (desktop) or use this page (phone) for the full definitions. Click any player or club anywhere to drill into the detail.</p>
+      ${workedExample()}
       <h3>Player columns</h3>${dl([
         ['£m', 'Current price in millions (market price, not a manager\'s selling price).'],
         ['Score', 'Opportunity score: higher = better pick right now. Combines xPts/90, fixtures, value per £, due-for-returns and minutes security, minus availability worries. Compared within the same position. Weights are set per position in Settings.'],
@@ -261,7 +290,7 @@
     const owners = M.managers.filter((m) => m.has && m.picks.some((k) => k.id === p.id));
     const alts = M.cheaperAlternatives(p.id);
     const tile = (b, s) => `<div class="fx-tile"><b>${b}</b><span>${s}</span></div>`;
-    return `<button class="fx-btn fx-x" data-act="close">Close ✕</button><h2 style="font-size:1.25rem">${esc(p.name)} ${flag(p)}</h2>
+    return `<button class="fx-btn fx-x" data-act="close">Close ✕</button><div class="fx-hd" style="border-top:4px solid ${clubColor(M.teamById[p.team])}">${badge(M.teamById[p.team])}<h2 style="font-size:1.25rem">${esc(p.name)} ${flag(p)}</h2></div>
       <p class="fx-note">${pos(p)} ${esc(M.teamById[p.team].name)} · £${f1(p.price)}m · ${f1(p.own)}% owned overall${p.news ? ' · ' + esc(p.news) : ''}${p.pen ? ' · pens #' + p.pen : ''}${p.cor ? ' · corners #' + p.cor : ''}</p>
       <div class="fx-tiles">${tile(p.score == null ? '–' : sgn(p.score), 'Opportunity score' + (p.pct != null ? ' (' + Math.round(p.pct * 100) + 'th pct in pos)' : ''))}${tile(f2(p.xpts90b), 'xPts/90 (blended)')}${p.pos <= 2 ? tile(f2(p.xgc90b), 'xGC/90 (chances conceded while on pitch)') + tile(Math.round(p.csProb * 100) + '%', 'Clean-sheet probability per match') : tile(f2(p.xgi90b), 'xGI/90 (blended)')}${p.pos === 1 ? tile(f1(p.saves90b), 'Saves/90') : p.pos === 2 ? tile(f2(p.xgi90b), 'xGI/90 (attacking threat)') : tile(`${f2(p.xg)} / ${f2(p.xa)}`, 'Season xG / xA')}${p.pos > 1 ? tile(f2(p.dc90b), 'Defensive-contribution hits/90 (' + (p.pos === 2 ? '10' : '12') + '+ in a match = 2 pts)') : ''}${tile(sgn(p.delta), 'Points vs expected (season)')}${tile(Math.round(p.security * 100) + '%', 'Minutes security (last 3 GW)')}${tile(`${p.g} goals / ${p.a} assists`, 'Season returns')}${tile(p.rivals + ' of ' + M.rivals.length, 'Rivals owning him')}</div>
       ${gwChart(p)}
@@ -274,7 +303,7 @@
   function drawerTeam(t) {
     const pr = M.teamProfile[t.id], run = M.teamRun[t.id];
     const ps = Object.values(M.P).filter((p) => p.team === t.id && p.min > 0 && p.score !== null).sort((a, b) => b.score - a.score).slice(0, 10);
-    return `<button class="fx-btn fx-x" data-act="close">Close ✕</button><h2 style="font-size:1.25rem">${esc(t.name)}</h2>
+    return `<button class="fx-btn fx-x" data-act="close">Close ✕</button><div class="fx-hd" style="border-top:4px solid ${clubColor(t)}">${badge(t)}<h2 style="font-size:1.25rem">${esc(t.name)}</h2></div>
       <div class="fx-tiles"><div class="fx-tile"><b>${f2(pr.all.xgf)} / ${f2(pr.all.xga)}</b><span>xG for / against per match (season)</span></div><div class="fx-tile"><b>${f2(pr.recent.xgf)} / ${f2(pr.recent.xga)}</b><span>Last ${pr.recent.n} matches</span></div>
       <div class="fx-tile"><b>${pr.venue.H.rawXgf == null ? '–' : f2(pr.venue.H.rawXgf)} / ${pr.venue.H.rawXga == null ? '–' : f2(pr.venue.H.rawXga)}</b><span>Home xG for / against</span></div><div class="fx-tile"><b>${pr.venue.A.rawXgf == null ? '–' : f2(pr.venue.A.rawXgf)} / ${pr.venue.A.rawXga == null ? '–' : f2(pr.venue.A.rawXga)}</b><span>Away xG for / against</span></div>
       <div class="fx-tile"><b>${sgn(run.attEase, 2)} / ${sgn(run.defEase, 2)}</b><span>Attack / defence fixture ease (next ${M.horizonGws.length})</span></div></div>
@@ -358,6 +387,7 @@ Question: what are this squad's biggest strengths/weaknesses and how should I po
     else if (a === 'copy') { copy(copyText(el.dataset.what, id)); }
     else if (a === 'reset') { state.settings = {}; saveSettings(); rebuild(); keepScroll(render); }
   });
+  document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.act === 'exPick') { state.exId = +e.target.value; keepScroll(render); } });
   document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.act === 'pickMe') { state.settings.me = +e.target.value; saveSettings(); rebuild(); state.drill = null; state.mgr = null; render(); window.scrollTo(0, 0); } });
   document.addEventListener('input', (e) => {
     const el = e.target.closest('[data-act]'); if (!el) return;

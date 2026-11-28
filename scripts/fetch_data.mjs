@@ -110,7 +110,7 @@ const players = boot.elements.map((e) => ({
 const out = {
   meta: { updated: new Date().toISOString(), gw: curGw, league: { id: config.league_id, name: leagueName }, me: config.entry_id,
     title: config.title, subtitle: config.subtitle, leagueStale },
-  teams: boot.teams.map((t) => ({ id: t.id, name: t.name, short: t.short_name })),
+  teams: boot.teams.map((t) => ({ id: t.id, name: t.name, short: t.short_name, code: t.code })),
   players, gw, fixtures, league, squads,
 };
 

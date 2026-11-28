@@ -230,10 +230,12 @@
       const zx = zfn(ps.map((p) => p.xpts90b)), zf = zfn(ps.map((p) => p.fixEase)), zv = zfn(ps.map((p) => p.value)),
         zr = zfn(ps.map((p) => p.delta)), zs = zfn(ps.map((p) => p.security));
       const w = opts.wpos[pos], wsum = sum(Object.values(w)) || 1;
+      const zset = { xpts: zx, fixtures: zf, value: zv, regress: (v) => -zr(v), security: zs };
       Object.values(P).filter((p) => p.pos === pos).forEach((p) => {
         if (!p.eligible) { p.score = null; p.parts = null; return; }
         p.parts = { xpts: w.xpts * zx(p.xpts90b), fixtures: w.fixtures * zf(p.fixEase), value: w.value * zv(p.value),
           regress: w.regress * -zr(p.delta), security: w.security * zs(p.security) };
+        p.work = { w, wsum, z: { xpts: zx(p.xpts90b), fixtures: zf(p.fixEase), value: zv(p.value), regress: -zr(p.delta), security: zs(p.security) }, raw: { xpts: p.xpts90b, fixtures: p.fixEase, value: p.value, regress: p.delta, security: p.security } };
         p.score = (sum(Object.values(p.parts)) / wsum) * 3 - p.availPenalty; // x3 so a typical "good" player sits around +1
       });
       const sc = ps.map((p) => p.score).sort((x, y) => x - y);
